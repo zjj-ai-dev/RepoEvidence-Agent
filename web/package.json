@@ -1,0 +1,29 @@
+{
+  "name": "repoevidence-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc -b && vite build",
+    "typecheck": "tsc -b --pretty false",
+    "test": "vitest run",
+    "generate:api": "openapi-typescript ../docs/openapi.json -o src/api/schema.d.ts"
+  },
+  "dependencies": {
+    "@vitejs/plugin-react": "6.3.1",
+    "vite": "8.4.2",
+    "typescript": "5.9.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@testing-library/jest-dom": "8.0.0",
+    "@testing-library/react": "16.3.3",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "jsdom": "31.2.0",
+    "openapi-typescript": "7.13.0",
+    "vitest": "5.1.2"
+  }
+}

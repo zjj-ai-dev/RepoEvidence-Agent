@@ -1,0 +1,46 @@
+{
+  "source": {
+    "dataset": "princeton-nlp/SWE-bench_Lite",
+    "split": "dev",
+    "dataset_url": "https://huggingface.co/datasets/princeton-nlp/SWE-bench_Lite",
+    "note": "Only problem text and pre-fix commit are passed to the agent; gold patches are excluded."
+  },
+  "cases": [
+    {
+      "instance_id": "sqlfluff__sqlfluff-1625",
+      "repository_url": "https://github.com/sqlfluff/sqlfluff.git",
+      "base_commit": "14e1a23a3166b9a645a16de96f694c77a5d4abb7",
+      "issue_file": "evaluation/issues/sqlfluff__sqlfluff-1625.md",
+      "relevant_files": ["src/sqlfluff/rules/L031.py"]
+    },
+    {
+      "instance_id": "marshmallow-code__marshmallow-1359",
+      "repository_url": "https://github.com/marshmallow-code/marshmallow.git",
+      "base_commit": "b40a0f4e33823e6d0f341f7e8684e359a99060d1",
+      "issue_file": "evaluation/issues/marshmallow-code__marshmallow-1359.md",
+      "relevant_files": ["src/marshmallow/fields.py"]
+    },
+    {
+      "instance_id": "pvlib__pvlib-python-1707",
+      "repository_url": "https://github.com/pvlib/pvlib-python.git",
+      "base_commit": "40e9e978c170bdde4eeee1547729417665dbc34c",
+      "issue_file": "evaluation/issues/pvlib__pvlib-python-1707.md",
+      "relevant_files": ["pvlib/iam.py"]
+    },
+    {
+      "instance_id": "pydicom__pydicom-1694",
+      "repository_url": "https://github.com/pydicom/pydicom.git",
+      "base_commit": "f8cf45b6c121e5a4bf4a43f71aba3bc64af3db9c",
+      "issue_file": "evaluation/issues/pydicom__pydicom-1694.md",
+      "relevant_files": ["pydicom/dataset.py"]
+    },
+    {
+      "instance_id": "pyvista__pyvista-4315",
+      "repository_url": "https://github.com/pyvista/pyvista.git",
+      "base_commit": "db6ee8dd4a747b8864caae36c5d05883976a3ae5",
+      "issue_file": "evaluation/issues/pyvista__pyvista-4315.md",
+      "relevant_files": ["pyvista/core/grid.py"]
+    }
+  ]
+}
+

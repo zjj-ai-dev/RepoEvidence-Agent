@@ -1,4 +1,6 @@
 .venv/
+.venv-agent/
+logs/
 __pycache__/
 *.py[cod]
 .pytest_cache/
@@ -7,5 +9,15 @@ build/
 dist/
 *.egg-info/
 .env
+env.docker
 .vscode/
 .idea/
+# Snapshot/index/model caches and model-generated run artifacts may contain
+# cloned code or bounded source excerpts; never commit them.
+.repoevidence/
+results/
+.network-*/
+evaluation/results/*.tmp
+web/node_modules/
+web/dist/
+web/coverage/

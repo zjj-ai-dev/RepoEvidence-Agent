@@ -1,0 +1,221 @@
+"""REST and SSE endpoints for the local investigation workbench."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from typing import Annotated
+
+from fastapi import APIRouter, Header, HTTPException, Query, Request, Response, status
+from fastapi.responses import FileResponse, StreamingResponse
+
+from repoevidence.api.artifacts import ArtifactNotFoundError, ArtifactStore
+from repoevidence.api.job_manager import JobCapacityError, JobManager, safe_error
+from repoevidence.api.schemas import (
+    CancelResponse,
+    CreateInvestigationRequest,
+    CreateInvestigationResponse,
+    HealthResponse,
+    InvestigationRun,
+    InvestigationRunList,
+    RunState,
+    SourceResponse,
+)
+from repoevidence.config import Settings
+from repoevidence.domain.investigation import InvestigationReport
+from repoevidence.services.manifest_workspace import WorkspaceAccessError
+
+router = APIRouter(prefix="/api/v1")
+_TERMINAL = {
+    RunState.SUCCEEDED,
+    RunState.FAILED,
+    RunState.CANCELLED,
+    RunState.INTERRUPTED,
+}
+
+
+def _services(request: Request) -> tuple[JobManager, ArtifactStore, Settings]:
+    return request.app.state.jobs, request.app.state.artifacts, request.app.state.settings
+
+
+@router.post(
+    "/investigations",
+    response_model=CreateInvestigationResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def create_investigation(
+    payload: CreateInvestigationRequest,
+    request: Request,
+) -> CreateInvestigationResponse:
+    jobs, _, settings = _services(request)
+    try:
+        settings.validate()
+    except ValueError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    try:
+        job = jobs.submit(payload)
+    except JobCapacityError as error:
+        raise HTTPException(status_code=429, detail=str(error)) from error
+    return CreateInvestigationResponse(
+        run_id=job.run_id,
+        state=job.state,
+        status_url=f"/api/v1/investigations/{job.run_id}",
+        events_url=f"/api/v1/investigations/{job.run_id}/events",
+    )
+
+
+@router.get("/investigations", response_model=InvestigationRunList)
+def list_investigations(
+    request: Request,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> InvestigationRunList:
+    jobs, _, _ = _services(request)
+    return InvestigationRunList(items=jobs.list(limit))
+
+
+@router.get("/investigations/{run_id}", response_model=InvestigationRun)
+def get_investigation(run_id: str, request: Request) -> InvestigationRun:
+    jobs, _, _ = _services(request)
+    try:
+        return jobs.get(run_id)
+    except ArtifactNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@router.post("/investigations/{run_id}/cancel", response_model=CancelResponse)
+def cancel_investigation(run_id: str, request: Request) -> CancelResponse:
+    jobs, _, _ = _services(request)
+    try:
+        job = jobs.cancel(run_id)
+    except ArtifactNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    return CancelResponse(run_id=run_id, state=job.state)
+
+
+@router.get("/investigations/{run_id}/report", response_model=InvestigationReport)
+def get_report(run_id: str, request: Request) -> InvestigationReport:
+    _, artifacts, _ = _services(request)
+    try:
+        report = artifacts.read_report(run_id)
+        return report.model_copy(
+            update={"error": safe_error(report.error) if report.error else None}
+        )
+    except ArtifactNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@router.get("/investigations/{run_id}/report.md", response_class=FileResponse)
+def get_markdown_report(run_id: str, request: Request) -> FileResponse:
+    _, artifacts, _ = _services(request)
+    try:
+        path = artifacts.markdown_path(run_id)
+    except ArtifactNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    return FileResponse(path, media_type="text/markdown", filename=f"{run_id}-report.md")
+
+
+@router.get("/investigations/{run_id}/source", response_model=SourceResponse)
+def get_source(
+    run_id: str,
+    request: Request,
+    path: Annotated[str, Query(min_length=1, max_length=500)],
+    start_line: Annotated[int, Query(ge=1)] = 1,
+    end_line: Annotated[int, Query(ge=1)] = 200,
+) -> SourceResponse:
+    _, artifacts, _ = _services(request)
+    try:
+        return SourceResponse.model_validate(
+            artifacts.read_source(run_id, path, start_line, end_line)
+        )
+    except ArtifactNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except WorkspaceAccessError as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+def _sse(event: str, data: dict[str, object], *, event_id: int | None = None) -> str:
+    lines = []
+    if event_id is not None:
+        lines.append(f"id: {event_id}")
+    lines.append(f"event: {event}")
+    lines.append(f"data: {json.dumps(data, ensure_ascii=False, separators=(',', ':'))}")
+    return "\n".join(lines) + "\n\n"
+
+
+@router.get("/investigations/{run_id}/events")
+async def investigation_events(
+    run_id: str,
+    request: Request,
+    last_event_id: Annotated[str | None, Header(alias="Last-Event-ID")] = None,
+    after: Annotated[int, Query(ge=0)] = 0,
+) -> StreamingResponse:
+    jobs, artifacts, _ = _services(request)
+    try:
+        jobs.get(run_id)
+    except ArtifactNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    cursor = after
+    if last_event_id:
+        try:
+            cursor = max(cursor, int(last_event_id))
+        except ValueError as error:
+            raise HTTPException(
+                status_code=400,
+                detail="Last-Event-ID must be an integer",
+            ) from error
+
+    async def stream():
+        nonlocal cursor
+        last_heartbeat = time.monotonic()
+        terminal_empty_polls = 0
+        while True:
+            if await request.is_disconnected():
+                return
+            events = artifacts.trace_events(run_id, cursor)
+            if events:
+                terminal_empty_polls = 0
+                for event in events:
+                    sequence = int(event["sequence"])
+                    cursor = max(cursor, sequence)
+                    yield _sse("trace", event, event_id=sequence)
+            job = jobs.get(run_id)
+            if job.state in _TERMINAL and not events:
+                terminal_empty_polls += 1
+                if terminal_empty_polls >= 2:
+                    yield _sse(
+                        "end",
+                        {"run_id": run_id, "state": job.state.value, "outcome": job.outcome},
+                    )
+                    return
+            if time.monotonic() - last_heartbeat >= 15:
+                yield ": heartbeat\n\n"
+                last_heartbeat = time.monotonic()
+            await asyncio.sleep(0.5)
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.get("/health", response_model=HealthResponse)
+def health(request: Request, response: Response) -> HealthResponse:
+    jobs, _, settings = _services(request)
+    configured = bool(settings.api_key and settings.base_url and settings.model)
+    active, queued = jobs.counts()
+    state = "ok" if configured else "degraded"
+    if not configured:
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    return HealthResponse(
+        status=state,
+        model_configured=configured,
+        active_runs=active,
+        queued_runs=queued,
+    )

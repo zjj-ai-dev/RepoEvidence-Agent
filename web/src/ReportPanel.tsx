@@ -1,0 +1,96 @@
+import { useEffect, useState } from "react";
+import type { EvidenceValidation, InvestigationReport, InvestigationRun, SourceResponse } from "./api/client";
+import { api } from "./api/client";
+import { Icon } from "./Icon";
+import { failureMessage, repoName, shortCommit, formatDuration } from "./format";
+import { StatusBadge } from "./StatusBadge";
+
+function CopyButton({ text, label }: { text: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+  return <button className="text-action" type="button" onClick={async () => {
+    try { await navigator.clipboard.writeText(text); setCopied(true); window.setTimeout(() => setCopied(false), 1800); }
+    catch { setCopied(false); }
+  }}><Icon name="copy" size={15} />{copied ? "已复制" : label}</button>;
+}
+
+function highlightLine(line: string, python: boolean) {
+  if (!python) return line;
+  const chunks = line.split(/(#[^\n]*|"[^"\n]*"|'[^'\n]*'|\b(?:def|class|return|if|elif|else|for|in|not|and|or|raise|try|except|with|import|from|self|None|True|False)\b)/g);
+  return chunks.map((part, index) => {
+    const kind = part.startsWith("#") ? "comment" : /^['"]/.test(part) ? "string" : /^(def|class|return|if|elif|else|for|in|not|and|or|raise|try|except|with|import|from|self|None|True|False)$/.test(part) ? "keyword" : "plain";
+    return <span className={`syntax-${kind}`} key={index}>{part}</span>;
+  });
+}
+
+function SourceCodeViewer({ source, evidence }: { source: SourceResponse; evidence: EvidenceValidation }) {
+  const lines = source.source.split("\n");
+  return <div className="source-view">
+    <div className="source-toolbar"><div><Icon name="code" size={16} /><strong title={source.path}>{source.path}</strong><span>L{source.start_line}–{source.end_line}</span></div><CopyButton text={source.source} label="复制代码" /></div>
+    <div className="code-scroll" role="region" aria-label="源码片段" tabIndex={0}>{lines.map((line, index) => {
+      const lineNumber = source.start_line + index;
+      const cited = lineNumber >= evidence.citation.start_line && lineNumber <= evidence.citation.end_line;
+      return <div className={`code-line ${cited ? "code-line--cited" : ""}`} key={lineNumber}><span className="line-number">{lineNumber}</span><code>{highlightLine(line, source.path.endsWith(".py"))}</code></div>;
+    })}</div>
+    <p className="source-note"><Icon name="shield" size={14} />来自此任务固定 Snapshot；绿色行对应已通过校验的引用。</p>
+  </div>;
+}
+
+function TextList({ items, empty }: { items: string[]; empty: string }) {
+  return items.length ? <ul className="report-list">{items.map((item, index) => <li key={`${index}-${item.slice(0, 16)}`}>{item}</li>)}</ul> : <p className="muted-note">{empty}</p>;
+}
+
+export function ReportPanel({ run, report, source, activeEvidenceKey, sourceLoading, onEvidence }: {
+  run: InvestigationRun | null;
+  report: InvestigationReport | null;
+  source: SourceResponse | null;
+  activeEvidenceKey: string | null;
+  sourceLoading: boolean;
+  onEvidence: (item: EvidenceValidation) => void;
+}) {
+  const verified = report?.verified_evidence ?? [];
+  const rejected = report?.rejected_evidence ?? [];
+  const relevant = report?.relevant_files ?? [];
+  const [linkCopied, setLinkCopied] = useState(false);
+  const [summaryExpanded, setSummaryExpanded] = useState(false);
+  const reportMissingTerminal = !!run && ["failed", "interrupted", "cancelled"].includes(run.state);
+  const missingReportTitle = run?.state === "failed" ? "调查失败，报告未生成"
+    : run?.state === "interrupted" ? "调查已中断，报告未生成"
+      : run?.state === "cancelled" ? "调查已取消，报告未生成"
+        : run ? "等待调查报告" : "暂无调查报告";
+  const missingReportText = reportMissingTerminal
+    ? failureMessage(run?.error, run?.end_reason)
+    : run ? "报告生成后，这里将展示真实结论、校验结果与源码。"
+      : "选择历史任务或开始调查，查看源码证据与报告。";
+  useEffect(() => { setSummaryExpanded(false); }, [run?.run_id]);
+  return <aside className="panel panel--report">
+    <div className="panel-heading"><div><span className="eyebrow">03 / 证据报告</span><h2><Icon name="file" size={22} />调查结果</h2></div>{run?.report_available && <div className="report-actions"><a className="outline-button" href={api.reportMarkdownUrl(run.run_id)}><Icon name="download" size={15} />下载 MD</a><a className="outline-button" href={api.reportJsonUrl(run.run_id)} download><Icon name="download" size={15} />下载 JSON</a></div>}</div>
+    {report ? <div className="report-scroll">
+      <div className={`report-status report-status--${report.status}`}><Icon name={report.status === "completed" ? "check" : "warning"} size={24} /><div><strong>{report.status === "completed" ? "调查报告已生成" : `调查结束：${report.status === "insufficient_evidence" ? "证据不足" : report.status === "step_limit" ? "达到调查限制" : report.status === "model_error" ? "模型调用失败" : report.status === "cancelled" ? "调查已取消" : "执行失败"}`}</strong><span>源码引用以独立校验结果为准，根因假设仍需验证。</span></div></div>
+      <div className="report-context"><div><span>仓库</span><strong title={report.repository_url}>{repoName(report.repository_url)}</strong></div><div><span>固定 Commit</span><code title={report.resolved_commit_sha ?? report.requested_revision}>{shortCommit(report.resolved_commit_sha ?? report.requested_revision)}</code></div><div><span>运行耗时</span><strong>{report.metrics ? formatDuration(report.metrics.elapsed_seconds * 1000) : "—"}</strong></div></div>
+      <h3 className="issue-heading" title={report.issue.title}>{report.issue.title}</h3>
+      <section className="report-section"><h4><Icon name="list" size={18} />调查摘要</h4><p className={`report-prose ${!summaryExpanded && report.summary.length > 420 ? "report-prose--collapsed" : ""}`}>{report.summary || "报告没有提供摘要。"}</p>{report.summary.length > 420 && <button type="button" className="text-action summary-toggle" onClick={() => setSummaryExpanded((value) => !value)}>{summaryExpanded ? "收起摘要" : "展开完整摘要"}</button>}</section>
+      <section className="report-section"><h4><Icon name="repo" size={18} />相关文件 <span className="count">{relevant.length}</span></h4>{relevant.length ? <div className="file-list">{relevant.map((file, index) => {
+        const match = verified.find((item) => item.citation.path === file.path);
+        const content = <><Icon name="code" size={16} /><span><code title={file.path}>{file.path}</code>{file.symbol && <small>{file.symbol}</small>}</span>{match && <em>L{match.citation.start_line}–{match.citation.end_line}</em>}</>;
+        return match ? <button className="file-row" key={`${file.path}-${index}`} type="button" onClick={() => onEvidence(match)} title="查看已验证源码">{content}</button> : <div className="file-row" key={`${file.path}-${index}`}>{content}</div>;
+      })}</div> : <p className="muted-note">报告没有列出相关文件。</p>}</section>
+      <section className="report-section evidence-section"><h4><Icon name="shield" size={18} />已验证的证据 <span className="count count--green">{verified.length}</span></h4>{verified.length ? verified.map((item, index) => {
+        const key = `${item.citation.path}:${item.citation.start_line}-${item.citation.end_line}`;
+        const selected = activeEvidenceKey === key;
+        return <article className={`evidence-card ${selected ? "evidence-card--selected" : ""}`} key={`${key}-${index}`}>
+          <button type="button" onClick={() => onEvidence(item)} aria-expanded={selected} className="evidence-trigger"><span className="evidence-title"><Icon name="code" size={17} /><code title={item.citation.path}>{item.citation.path}</code><small>L{item.citation.start_line}–{item.citation.end_line}</small></span><span className="verified-badge"><Icon name="check" size={14} />已验证</span></button>
+          {item.citation.symbol && <div className="evidence-symbol">{item.citation.symbol}</div>}
+          <p>{item.citation.claim}</p>
+          {selected && (sourceLoading ? <p className="muted-note">正在读取固定 Snapshot 的源码…</p> : source ? <SourceCodeViewer source={source} evidence={item} /> : <p className="muted-note">源码尚未加载。</p>)}
+        </article>;
+      }) : <p className="muted-note">没有通过校验的源码引用。</p>}</section>
+      {rejected.length > 0 && <section className="report-section"><h4><Icon name="warning" size={18} />未通过校验的引用 <span className="count count--red">{rejected.length}</span></h4><div className="rejected-list">{rejected.map((item, index) => <div className="rejected-card" key={index}><strong>{item.citation.path}:{item.citation.start_line}–{item.citation.end_line}</strong><span>未验证，不能作为源码证据</span><TextList items={item.reasons ?? []} empty="校验器未给出原因。" /></div>)}</div></section>}
+      <section className="report-section"><h4><Icon name="check" size={18} />有证据支持的发现</h4><TextList items={report.findings_supported_by_evidence ?? []} empty="尚无已验证发现。" /></section>
+      <section className="report-section"><h4><Icon name="warning" size={18} />未验证根因假设</h4><TextList items={report.unverified_root_cause_hypotheses ?? []} empty="报告未提出根因假设。" /></section>
+      <section className="report-section"><h4><Icon name="search" size={18} />待补充信息</h4><TextList items={report.missing_information ?? []} empty="没有列出待补充信息。" /></section>
+      <section className="report-section"><h4><Icon name="list" size={18} />建议验证步骤</h4><TextList items={report.suggested_verification_steps ?? []} empty="报告未列出验证步骤。" /></section>
+      {report.metrics && <div className="report-metrics"><span>{report.metrics.model_calls} 次模型请求</span><span>{report.metrics.tool_calls} 次工具调用</span><span>{verified.length} 条有效引用</span></div>}
+      {run && <button className="text-action local-link" type="button" onClick={async () => { try { await navigator.clipboard.writeText(`${location.origin}/?run=${encodeURIComponent(run.run_id)}`); setLinkCopied(true); window.setTimeout(() => setLinkCopied(false), 1800); } catch { setLinkCopied(false); } }}><Icon name="link" size={15} />{linkCopied ? "已复制本地任务链接" : "复制本地任务链接"}</button>}
+    </div> : <div className={`panel-empty ${reportMissingTerminal ? "panel-empty--failure" : ""}`}><Icon name={run?.state === "failed" || run?.state === "interrupted" ? "warning" : "file"} size={30} /><h3>{missingReportTitle}</h3><p>{missingReportText}</p></div>}
+  </aside>;
+}

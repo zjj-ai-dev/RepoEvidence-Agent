@@ -1,0 +1,48 @@
+# Third-party notices
+
+## Green-Agent
+
+- Source: https://github.com/w512/Green-Agent
+- Integrated commit: `c829587716280cda6f98417f4fbc878acf86418b`
+- License: MIT
+- Copyright: Copyright (c) 2026 Nick Blokhin
+
+RepoEvidence selectively vendors namespace-adjusted derivatives of upstream
+`agent/agent.py`, `agent/llm.py`, `agent/session.py`, and the Tool data
+structures from `agent/tools.py`. The complete upstream license is preserved at
+`src/repoevidence/vendor/green_agent/LICENSE`.
+
+RepoEvidence-original work includes the Manifest-bound read-only tools, Python
+AST navigation, Issue input, AST-aware chunking, code tokenization, retrieval and
+reranking adapters, deterministic evidence validation, report schemas, trace
+recording, orchestration, CLI, tests, and evaluation utilities.
+
+The upstream dynamic tool loader and upstream shell/write/edit/delete/patch/
+fetch tools are not part of the production registry.
+
+## bm25s
+
+- Source: https://github.com/xhluca/bm25s
+- License: MIT
+- Copyright: Copyright (c) 2024 Xing Han Lu
+
+`bm25s` is a runtime dependency used as the BM25 implementation. RepoEvidence
+supplies its own code-aware tokens and does not reimplement the BM25 formula.
+
+## Sentence Transformers (optional)
+
+- Source: https://github.com/huggingface/sentence-transformers
+- License: Apache License 2.0
+- Copyright notice in upstream license: Copyright 2019 Nils Reimers
+
+Sentence Transformers is an optional dependency used only when Cross-Encoder
+reranking is explicitly enabled. Model weights have their own licenses and are
+not distributed by this repository.
+
+## Web runtime libraries
+
+The local Web application uses python-dotenv (BSD-3-Clause), FastAPI (MIT),
+Uvicorn (BSD-3-Clause), React (MIT), Vite (MIT), and their transitive runtime
+dependencies. No third-party frontend source is copied into this repository;
+package versions are recorded in `web/package-lock.json`.
+

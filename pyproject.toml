@@ -9,13 +9,30 @@ description = "Evidence-grounded issue investigation and repository analysis."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "pydantic",
+    "bm25s>=0.3.17,<0.4",
+    "openai>=1.50,<3",
+    "pydantic>=2.7,<3",
+    "pathspec>=0.12,<2",
+    "identify>=2.6,<3",
+    "python-dotenv>=1.0,<2",
 ]
 
+[project.scripts]
+repoevidence = "repoevidence.cli:main"
+repoevidence-web = "repoevidence.api.main:main"
+
 [project.optional-dependencies]
+rerank = [
+    "sentence-transformers>=5.1,<6",
+]
 dev = [
-    "pytest",
-    "ruff",
+    "pytest>=8,<10",
+    "ruff>=0.6,<1",
+]
+web = [
+    "fastapi>=0.115,<1",
+    "uvicorn[standard]>=0.32,<1",
+    "httpx>=0.27,<1",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -23,7 +40,23 @@ packages = ["src/repoevidence"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "-m 'not network'"
+cache_dir = ".repoevidence/pytest-cache"
+markers = [
+    "network: requires public network access and is skipped by default",
+    "online_model: consumes a configured model API and is skipped by default",
+]
 
 [tool.ruff]
 src = ["src", "tests"]
 line-length = 100
+target-version = "py312"
+extend-exclude = [
+    "scripts/agent_runtime_spike.py",
+    ".network-*",
+    ".repoevidence",
+    "results",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
