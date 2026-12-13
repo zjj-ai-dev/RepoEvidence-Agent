@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from datetime import UTC, datetime
 from pathlib import Path
@@ -7,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from repoevidence.agent.readonly_tools import (
+    MAX_TOOL_CHARS,
     READ_ONLY_TOOL_NAMES,
     ReadOnlyPermissions,
     build_readonly_registry,
@@ -50,6 +52,109 @@ def test_glob_grep_and_read_are_manifest_bound(
     assert read_result["path"] == "src/sample.py"
     assert "class Loader" in read_result["content"]
     assert read_result["start_line"] == 7
+
+
+def test_grep_accepts_repository_directory_and_authorized_file_scopes(
+    manifest_workspace: ManifestWorkspace,
+) -> None:
+    grep = build_readonly_registry(manifest_workspace)["grep"]
+
+    repository = grep.execute({"pattern": "needle"})
+    assert repository["matches"] == [
+        {"path": "docs/guide.md", "line": 2, "text": "needle here"}
+    ]
+    assert repository["files_scanned"] == 3
+
+    directory = grep.execute({"pattern": "duplicate", "path": "src"})
+    assert [(item["path"], item["line"]) for item in directory["matches"]] == [
+        ("src/sample.py", 1),
+        ("src/sample.py", 12),
+    ]
+
+    file_result = grep.execute(
+        {"pattern": "duplicate", "path": "src/sample.py"}
+    )
+    assert [(item["path"], item["line"]) for item in file_result["matches"]] == [
+        ("src/sample.py", 1),
+        ("src/sample.py", 12),
+    ]
+    assert file_result["files_scanned"] == 1
+
+
+@pytest.mark.parametrize(
+    ("args", "error"),
+    [
+        ({"pattern": "needle", "path": "missing.py"}, "does not exist or is not authorized"),
+        ({"pattern": "needle", "path": "../docs"}, "Path traversal"),
+        ({"pattern": "needle", "path": "C:\\Windows\\win.ini"}, "snapshot-relative"),
+        ({"pattern": "needle", "path": ".env"}, "does not exist or is not authorized"),
+        ({"pattern": "["}, "Invalid regex pattern"),
+        ({"pattern": "needle", "max_matches": "10"}, "max_matches must be a positive integer"),
+        ({"pattern": "needle", "ignore_case": "true"}, "ignore_case must be a boolean"),
+    ],
+)
+def test_grep_rejects_invalid_or_unauthorized_arguments(
+    manifest_workspace: ManifestWorkspace,
+    args: dict[str, object],
+    error: str,
+) -> None:
+    grep = build_readonly_registry(manifest_workspace)["grep"]
+    with pytest.raises(ValueError, match=error):
+        grep.execute(args)
+
+
+def test_grep_json_schema_describes_scope_and_typed_limits(
+    manifest_workspace: ManifestWorkspace,
+) -> None:
+    registry = build_readonly_registry(manifest_workspace)
+    definition = registry["grep"].definition["function"]["parameters"]
+    assert "file path" in definition["properties"]["path"]["description"]
+    assert definition["properties"]["max_matches"]["type"] == "integer"
+    assert definition["properties"]["max_matches"]["maximum"] == 200
+    assert definition["properties"]["ignore_case"]["type"] == "boolean"
+    find_kind = registry["find_symbol"].definition["function"]["parameters"][
+        "properties"
+    ]["kind"]
+    assert "attribute" in find_kind["enum"]
+    read_symbol_description = registry["read_symbol"].definition["function"][
+        "description"
+    ]
+    assert "resolved_symbol" in read_symbol_description
+    assert "candidates" in read_symbol_description
+
+
+def test_grep_result_is_bounded_and_marks_long_lines(tmp_path: Path) -> None:
+    root = tmp_path / "snapshot"
+    root.mkdir()
+    source = root / "large.txt"
+    source.write_text(("needle " + "x" * 2_000 + "\n") * 80, encoding="utf-8")
+    snapshot = RepositorySnapshot(
+        snapshot_id="large-snapshot",
+        repository_url="https://github.com/example/repo.git",
+        resolved_commit_sha="c" * 40,
+        local_path=root,
+        created_at=datetime.now(UTC),
+    )
+    manifest = SnapshotManifest(
+        snapshot_id="large-snapshot",
+        resolved_commit_sha=snapshot.resolved_commit_sha,
+        tracked_file_count=1,
+        files=[
+            RepositoryFile(
+                relative_path="large.txt",
+                kind=FileKind.SOURCE,
+                language=None,
+                size_bytes=source.stat().st_size,
+            )
+        ],
+    )
+    result = build_readonly_registry(ManifestWorkspace(snapshot, manifest))["grep"].execute(
+        {"pattern": "needle", "path": "large.txt", "max_matches": 200}
+    )
+    assert result["matches"]
+    assert result["matches"][0]["text_truncated"] is True
+    assert result["truncated"] is True
+    assert len(json.dumps(result, ensure_ascii=False, separators=(",", ":"))) <= MAX_TOOL_CHARS
 
 
 @pytest.mark.parametrize(
@@ -96,10 +201,12 @@ def test_permissions_deny_non_allowlisted_or_spoofed_tool(
     assert permissions.approve(spoofed_read, {"path": "src/sample.py"}) is False
 
 
-def test_authorized_symlink_is_still_rejected(tmp_path: Path) -> None:
+def test_manifest_authorized_symlink_escape_is_rejected(tmp_path: Path) -> None:
     root = tmp_path / "root"
     root.mkdir()
-    target = root / "target.py"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    target = outside / "target.py"
     target.write_text("x = 1\n", encoding="utf-8")
     link = root / "link.py"
     try:
@@ -127,6 +234,10 @@ def test_authorized_symlink_is_still_rejected(tmp_path: Path) -> None:
         ],
     )
     workspace = ManifestWorkspace(snapshot, manifest)
-    with pytest.raises(WorkspaceAccessError, match="Symbolic links"):
+    with pytest.raises(WorkspaceAccessError, match="outside snapshot"):
         workspace.resolve_file("link.py")
+
+    grep = build_readonly_registry(workspace)["grep"]
+    with pytest.raises(WorkspaceAccessError, match="outside snapshot"):
+        grep.execute({"pattern": "x", "path": "link.py"})
 

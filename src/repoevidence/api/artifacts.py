@@ -42,6 +42,21 @@ class ArtifactStore:
         temporary.write_text(job.model_dump_json(indent=2), encoding="utf-8", newline="\n")
         os.replace(temporary, target)
 
+    def remove_unstarted_job(self, run_id: str) -> None:
+        """Remove only metadata created by a submission that never reached a worker."""
+        directory = self.run_dir(run_id)
+        for filename in ("job.json", "job.json.tmp"):
+            path = directory / filename
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                pass
+        try:
+            directory.rmdir()
+        except OSError:
+            # Never remove a directory containing trace, report, or snapshot data.
+            pass
+
     def read_job(self, run_id: str) -> InvestigationRun:
         path = self.run_dir(run_id) / "job.json"
         try:

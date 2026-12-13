@@ -98,6 +98,7 @@ class CreateInvestigationRequest(ApiModel):
 
 class CreateInvestigationResponse(ApiModel):
     run_id: str
+    investigation_id: str | None = None
     state: RunState
     status_url: str
     events_url: str
@@ -148,3 +149,70 @@ class SourceResponse(ApiModel):
     start_line: int
     end_line: int
     source: str
+
+
+class CreateWorkspaceRequest(ApiModel):
+    name: str | None = Field(default=None, max_length=120)
+    repository_url: HttpUrl
+
+
+class RenameRequest(ApiModel):
+    name: str = Field(min_length=1, max_length=160)
+
+
+class WorkspaceInvestigationRequest(ApiModel):
+    name: str | None = Field(default=None, max_length=160)
+    commit: str = Field(pattern=SHA40_PATTERN)
+    issue: IssueInput
+    max_steps: int = Field(default=12, ge=2, le=30)
+    format_retries: int = Field(default=1, ge=0, le=1)
+    max_model_requests: int = Field(default=16, ge=1, le=40)
+    rerank: bool = False
+
+
+class Workspace(ApiModel):
+    id: str
+    name: str
+    repository_url: str
+    created_at: datetime
+    updated_at: datetime
+    investigation_count: int = 0
+    origin: Literal["user", "legacy"] = "user"
+
+
+class WorkspaceList(ApiModel):
+    items: list[Workspace]
+
+
+class WorkspaceInvestigation(InvestigationRun):
+    investigation_id: str
+    latest_attempt_run_id: str
+    current_report_run_id: str | None = None
+    name: str
+    workspace_id: str
+    name_updated_at: datetime
+    parameters_source: str
+
+
+class WorkspaceInvestigationList(ApiModel):
+    items: list[WorkspaceInvestigation]
+
+
+class InvestigationParameters(ApiModel):
+    run_id: str
+    investigation_id: str | None = None
+    workspace_id: str
+    name: str
+    parameters_source: str
+    parameters: WorkspaceInvestigationRequest
+
+
+class DeleteResponse(ApiModel):
+    deleted: bool
+    message: str
+
+
+class MigrationStatus(ApiModel):
+    workspaces: int
+    investigations: int
+    warnings: int

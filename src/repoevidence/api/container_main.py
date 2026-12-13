@@ -22,6 +22,7 @@ def main() -> None:
         paths.results_root,
         paths.index_cache_root,
         paths.model_cache_root,
+        paths.database_path.parent if paths.database_path else Path("/data/db"),
         Path("/data/logs"),
     ):
         directory.mkdir(parents=True, exist_ok=True)

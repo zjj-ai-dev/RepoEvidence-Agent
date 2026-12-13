@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import PurePosixPath
 from typing import Any
@@ -16,7 +17,9 @@ READ_ONLY_TOOL_NAMES = frozenset(
 )
 MAX_GLOB_MATCHES = 200
 MAX_GREP_MATCHES = 200
+MAX_GREP_FILES = 5_000
 DEFAULT_GREP_MATCHES = 50
+MAX_GREP_LINE_CHARS = 1_000
 MAX_READ_LINES = 400
 MAX_TOOL_CHARS = 40_000
 
@@ -127,7 +130,10 @@ def build_readonly_registry(
     def grep_execute(args: Args) -> dict[str, Any]:
         _reject_unknown(args, {"pattern", "path", "glob", "ignore_case", "max_matches"})
         pattern = _required_text(args.get("pattern"), "pattern")
-        flags = re.IGNORECASE if args.get("ignore_case") is True else 0
+        ignore_case = args.get("ignore_case", False)
+        if not isinstance(ignore_case, bool):
+            raise ValueError("ignore_case must be a boolean")
+        flags = re.IGNORECASE if ignore_case else 0
         try:
             regex = re.compile(pattern, flags)
         except re.error as error:
@@ -141,23 +147,53 @@ def build_readonly_registry(
         )
         matches: list[dict[str, Any]] = []
         errors: list[dict[str, str]] = []
-        for path in workspace.paths_in_scope(args.get("path")):
+        paths = workspace.paths_for_search(args.get("path"))
+        files_scanned = 0
+
+        def response(truncated: bool) -> dict[str, Any]:
+            return {
+                "matches": matches,
+                "errors": errors,
+                "truncated": truncated,
+                "files_scanned": files_scanned,
+            }
+
+        def within_result_limit() -> bool:
+            return len(
+                json.dumps(response(False), ensure_ascii=False, separators=(",", ":"))
+            ) <= MAX_TOOL_CHARS
+
+        for path in paths:
             if glob_filter and not _matches_glob(path, glob_filter):
                 continue
+            if files_scanned >= MAX_GREP_FILES:
+                return response(True)
+            files_scanned += 1
             try:
                 _, content = workspace.read_text(path)
             except WorkspaceAccessError as error:
                 if len(errors) < 20:
-                    errors.append({"path": path, "error": str(error)[:500]})
+                    errors.append({"path": path[:1_000], "error": str(error)[:500]})
+                    if not within_result_limit():
+                        errors.pop()
+                        return response(True)
                 continue
             for line_number, line in enumerate(content.splitlines(), start=1):
                 if regex.search(line):
-                    matches.append(
-                        {"path": path, "line": line_number, "text": line[:1_000]}
-                    )
+                    match: dict[str, Any] = {
+                        "path": path,
+                        "line": line_number,
+                        "text": line[:MAX_GREP_LINE_CHARS],
+                    }
+                    if len(line) > MAX_GREP_LINE_CHARS:
+                        match["text_truncated"] = True
+                    matches.append(match)
+                    if not within_result_limit():
+                        matches.pop()
+                        return response(True)
                     if len(matches) >= limit:
-                        return {"matches": matches, "errors": errors, "truncated": True}
-        return {"matches": matches, "errors": errors, "truncated": False}
+                        return response(True)
+        return response(False)
 
     def read_execute(args: Args) -> dict[str, Any]:
         _reject_unknown(args, {"path", "offset", "limit"})
@@ -209,6 +245,14 @@ def build_readonly_registry(
 
     string = {"type": "string"}
     positive_integer = {"type": "integer", "minimum": 1}
+    optional_search_path = {
+        "type": "string",
+        "description": (
+            "Optional snapshot-relative scope: omit it (or use an empty string) to search all "
+            "Manifest-authorized files, provide an authorized directory to search within it, "
+            "or provide one authorized file path to search only that file."
+        ),
+    }
     registry = {
         "glob": _tool(
             "glob",
@@ -224,13 +268,22 @@ def build_readonly_registry(
             "grep",
             _definition(
                 "grep",
-                "Search manifest-authorized UTF-8 files with a Python regular expression.",
+                (
+                    "Search Manifest-authorized UTF-8 text with a Python regular expression. "
+                    "The optional path may be omitted to search the repository, set to an "
+                    "authorized directory, or set to one authorized file path. Absolute paths, "
+                    "traversal, and non-Manifest paths are rejected. Results are bounded and "
+                    "may indicate truncation."
+                ),
                 {
                     "pattern": string,
-                    "path": string,
+                    "path": optional_search_path,
                     "glob": string,
                     "ignore_case": {"type": "boolean"},
-                    "max_matches": positive_integer,
+                    "max_matches": {
+                        **positive_integer,
+                        "maximum": MAX_GREP_MATCHES,
+                    },
                 },
                 ["pattern"],
             ),
@@ -250,12 +303,22 @@ def build_readonly_registry(
             "find_symbol",
             _definition(
                 "find_symbol",
-                "Find Python functions, async functions, classes, or methods by name.",
+            (
+                "Find Python functions, async functions, classes, methods, or simple class "
+                "attributes by name. Use this after read_symbol returns candidates or cannot "
+                "resolve an inherited/dynamic symbol."
+            ),
                 {
                     "name": string,
                     "kind": {
                         "type": "string",
-                        "enum": ["any", "function", "class", "method"],
+                    "enum": [
+                        "any",
+                        "function",
+                        "class",
+                        "method",
+                        "attribute",
+                    ],
                     },
                     "max_results": positive_integer,
                 },
@@ -267,7 +330,13 @@ def build_readonly_registry(
             "read_symbol",
             _definition(
                 "read_symbol",
-                "Read the real source range of a Python symbol from one authorized file.",
+            (
+                "Read one Python symbol from an authorized file. Prefer an exact qualified "
+                "name. A uniquely resolvable, simple single-inheritance method may resolve "
+                "to its actual defining class; the result separates requested_symbol from "
+                "resolved_symbol. If unresolved or ambiguous, inspect the returned candidates "
+                "and continue with find_symbol or grep instead of guessing."
+            ),
                 {"path": string, "symbol": string},
                 ["path", "symbol"],
             ),

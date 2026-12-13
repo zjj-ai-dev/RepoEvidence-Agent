@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from repoevidence.domain.investigation import EvidenceCitation
+from repoevidence.domain.models import FileKind, RepositoryFile
 from repoevidence.services.ast_service import PythonAstService
 from repoevidence.services.evidence_validator import EvidenceValidator
 from repoevidence.services.manifest_workspace import ManifestWorkspace
@@ -58,4 +59,44 @@ def test_bad_path_range_and_symbol_are_rejected(
     result = validator.validate(wrong_symbol)
     assert not result.valid
     assert any("does not exist" in reason for reason in result.reasons)
+
+
+def test_validator_accepts_actual_inherited_definition_but_rejects_alias(
+    manifest_workspace: ManifestWorkspace,
+) -> None:
+    path = manifest_workspace.root / "src/inheritance.py"
+    source = (
+        "class Mapping:\n"
+        "    def bind(self):\n"
+        "        return True\n\n"
+        "class Dict(Mapping):\n"
+        "    pass\n"
+    )
+    path.write_text(source, encoding="utf-8")
+    manifest = manifest_workspace.manifest.model_copy(deep=True)
+    manifest.files.append(
+        RepositoryFile(
+            relative_path="src/inheritance.py",
+            kind=FileKind.SOURCE,
+            language="python",
+            size_bytes=path.stat().st_size,
+        )
+    )
+    workspace = ManifestWorkspace(manifest_workspace.snapshot, manifest)
+    validator = EvidenceValidator(workspace)
+
+    actual_definition = EvidenceCitation(
+        path="src/inheritance.py",
+        start_line=2,
+        end_line=3,
+        symbol="Mapping.bind",
+        claim="The mapping defines bind.",
+        quoted_code="    def bind(self):\n        return True",
+    )
+    assert validator.validate(actual_definition).valid is True
+
+    inherited_alias = actual_definition.model_copy(update={"symbol": "Dict.bind"})
+    rejected = validator.validate(inherited_alias)
+    assert rejected.valid is False
+    assert "symbol does not exist in file: Dict.bind" in rejected.reasons
 

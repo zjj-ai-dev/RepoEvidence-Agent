@@ -109,6 +109,25 @@ class ManifestWorkspace:
         prefix = f"{scope}/"
         return sorted(path for path in self.allowed_paths if path.startswith(prefix))
 
+    def paths_for_search(self, relative_path: object = None) -> list[str]:
+        """Return authorized search targets for a repository, directory, or file."""
+        normalized = self._normalize(relative_path, allow_root=True)
+        if not normalized:
+            return sorted(self.allowed_paths)
+        if normalized in self.allowed_paths:
+            authorized, _ = self.resolve_file(normalized)
+            return [authorized]
+
+        prefix = f"{normalized}/"
+        if not any(path.startswith(prefix) for path in self.allowed_paths):
+            raise WorkspaceAccessError(
+                f"Path does not exist or is not authorized by manifest: {normalized}"
+            )
+
+        scope = self.validate_scope(normalized)
+        prefix = f"{scope}/"
+        return sorted(path for path in self.allowed_paths if path.startswith(prefix))
+
     def read_text(self, relative_path: object) -> tuple[str, str]:
         normalized, path = self.resolve_file(relative_path)
         try:

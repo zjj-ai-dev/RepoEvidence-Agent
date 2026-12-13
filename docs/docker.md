@@ -6,6 +6,10 @@ Compose 项目和网络：`frontend` 发布 `127.0.0.1:8001:80`，`backend` 只�
 
 ## 配置
 
+Workspace/Run 元数据使用独立的 Compose 命名卷 database，容器路径为
+/data/db/repoevidence.db。SQLite 不运行独立容器。数据库与 snapshots、indexes、
+results 等卷分别挂载；容器重建不会清除工作区名称或软删除标记。
+
 `compose.yaml` 的 backend 明确使用 `env_file: ./env.docker`。该文件已被
 `.gitignore` 排除。若新环境尚无该文件，以 `env.docker.example` 为模板创建，
 在本机填入本项目的 API Key、Base URL 和模型名称。保留非敏感路径配置：

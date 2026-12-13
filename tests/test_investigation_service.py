@@ -11,7 +11,11 @@ from repoevidence.domain.investigation import (
     IssueDetails,
 )
 from repoevidence.services.ast_service import PythonAstService
-from repoevidence.services.investigation_service import InvestigationService
+from repoevidence.services.investigation_service import (
+    SYSTEM_INSTRUCTIONS,
+    InvestigationService,
+    _draft_task,
+)
 from repoevidence.services.manifest_workspace import ManifestWorkspace
 
 
@@ -57,6 +61,20 @@ class ExistingScanner:
     def scan(self, snapshot: Any) -> Any:
         assert snapshot == self.workspace.snapshot
         return self.workspace.manifest
+
+
+def test_report_prompt_defaults_to_chinese_and_preserves_source_literals() -> None:
+    request = InvestigationRequest(
+        issue=IssueDetails(title="Original Issue title", body="Original Issue body"),
+        repository_url="https://github.com/example/repo.git",
+        requested_revision="a" * 40,
+    )
+    task = _draft_task(request, "snapshot-id", "a" * 40, 12)
+    assert "Simplified Chinese" in SYSTEM_INSTRUCTIONS
+    assert "Simplified Chinese" in task
+    assert "Original Issue title" in task
+    assert "Original Issue body" in task
+    assert "preserve source code, paths, symbol" in SYSTEM_INSTRUCTIONS
 
 
 def test_offline_fake_provider_exercises_full_report_pipeline(

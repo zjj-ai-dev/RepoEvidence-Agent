@@ -23,6 +23,7 @@ class RuntimePaths:
     results_root: Path = Path("results")
     index_cache_root: Path = Path(".repoevidence/indexes")
     model_cache_root: Path = Path(".repoevidence/models")
+    database_path: Path | None = None
 
     @classmethod
     def from_environment(cls) -> RuntimePaths:
@@ -37,6 +38,11 @@ class RuntimePaths:
             ),
             model_cache_root=Path(
                 os.getenv("REPOEVIDENCE_MODEL_CACHE_ROOT", str(defaults.model_cache_root))
+            ),
+            database_path=(
+                Path(os.environ["REPOEVIDENCE_DB_PATH"])
+                if os.getenv("REPOEVIDENCE_DB_PATH")
+                else None
             ),
         )
 

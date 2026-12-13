@@ -25,6 +25,7 @@ from repoevidence.api.schemas import (
 from repoevidence.config import Settings
 from repoevidence.domain.investigation import InvestigationReport
 from repoevidence.services.manifest_workspace import WorkspaceAccessError
+from repoevidence.services.workspace_service import InvestigationNotFound
 
 router = APIRouter(prefix="/api/v1")
 _TERMINAL = {
@@ -37,6 +38,13 @@ _TERMINAL = {
 
 def _services(request: Request) -> tuple[JobManager, ArtifactStore, Settings]:
     return request.app.state.jobs, request.app.state.artifacts, request.app.state.settings
+
+
+def _ensure_visible(request: Request, run_id: str) -> None:
+    try:
+        request.app.state.workspaces.ensure_visible(run_id)
+    except InvestigationNotFound as error:
+        raise HTTPException(status_code=404, detail="Investigation not found") from error
 
 
 @router.post(
@@ -71,12 +79,18 @@ def list_investigations(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> InvestigationRunList:
     jobs, _, _ = _services(request)
-    return InvestigationRunList(items=jobs.list(limit))
+    visible = [
+        job
+        for job in jobs.list(10_000)
+        if not request.app.state.workspace_database.is_deleted_or_inactive(job.run_id)
+    ]
+    return InvestigationRunList(items=visible[:limit])
 
 
 @router.get("/investigations/{run_id}", response_model=InvestigationRun)
 def get_investigation(run_id: str, request: Request) -> InvestigationRun:
     jobs, _, _ = _services(request)
+    _ensure_visible(request, run_id)
     try:
         return jobs.get(run_id)
     except ArtifactNotFoundError as error:
@@ -86,6 +100,7 @@ def get_investigation(run_id: str, request: Request) -> InvestigationRun:
 @router.post("/investigations/{run_id}/cancel", response_model=CancelResponse)
 def cancel_investigation(run_id: str, request: Request) -> CancelResponse:
     jobs, _, _ = _services(request)
+    _ensure_visible(request, run_id)
     try:
         job = jobs.cancel(run_id)
     except ArtifactNotFoundError as error:
@@ -96,6 +111,7 @@ def cancel_investigation(run_id: str, request: Request) -> CancelResponse:
 @router.get("/investigations/{run_id}/report", response_model=InvestigationReport)
 def get_report(run_id: str, request: Request) -> InvestigationReport:
     _, artifacts, _ = _services(request)
+    _ensure_visible(request, run_id)
     try:
         report = artifacts.read_report(run_id)
         return report.model_copy(
@@ -108,6 +124,7 @@ def get_report(run_id: str, request: Request) -> InvestigationReport:
 @router.get("/investigations/{run_id}/report.md", response_class=FileResponse)
 def get_markdown_report(run_id: str, request: Request) -> FileResponse:
     _, artifacts, _ = _services(request)
+    _ensure_visible(request, run_id)
     try:
         path = artifacts.markdown_path(run_id)
     except ArtifactNotFoundError as error:
@@ -124,6 +141,7 @@ def get_source(
     end_line: Annotated[int, Query(ge=1)] = 200,
 ) -> SourceResponse:
     _, artifacts, _ = _services(request)
+    _ensure_visible(request, run_id)
     try:
         return SourceResponse.model_validate(
             artifacts.read_source(run_id, path, start_line, end_line)
@@ -153,6 +171,7 @@ async def investigation_events(
     after: Annotated[int, Query(ge=0)] = 0,
 ) -> StreamingResponse:
     jobs, artifacts, _ = _services(request)
+    _ensure_visible(request, run_id)
     try:
         jobs.get(run_id)
     except ArtifactNotFoundError as error:

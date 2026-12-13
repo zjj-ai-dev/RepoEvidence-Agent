@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import threading
@@ -29,6 +30,7 @@ from repoevidence.services.execution import InvestigationExecutionContext
 from repoevidence.services.investigation_service import InvestigationService
 
 ServiceFactory = Callable[[CreateInvestigationRequest], InvestigationService]
+CompletionCallback = Callable[[InvestigationRun], None]
 _SECRET_PATTERN = re.compile(
     r"(?i)(authorization|api[_-]?key|access[_-]?token|password)(\s*[:=]\s*)([^\s,;}]+)"
 )
@@ -46,6 +48,10 @@ class JobCapacityError(RuntimeError):
 
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+def new_run_id() -> str:
+    return f"{_now().strftime('%Y%m%dT%H%M%SZ')}-{uuid4().hex[:10]}"
 
 
 def safe_error(message: str) -> str:
@@ -109,6 +115,7 @@ class JobManager:
         max_pending: int = 8,
         max_run_seconds: int = 900,
         issue_client: GitHubIssueClient | None = None,
+        completion_callback: CompletionCallback | None = None,
     ) -> None:
         if max_workers <= 0 or max_pending < 0:
             raise ValueError("Job capacity values must be non-negative and include one worker")
@@ -118,6 +125,7 @@ class JobManager:
         self.max_pending = max_pending
         self.max_run_seconds = max_run_seconds
         self.issue_client = issue_client or GitHubIssueClient()
+        self.completion_callback = completion_callback
         self._executor = ThreadPoolExecutor(
             max_workers=max_workers,
             thread_name_prefix="repoevidence-investigation",
@@ -146,10 +154,15 @@ class JobManager:
                 self.store.write_job(job)
             self._jobs[job.run_id] = job
 
-    def submit(self, submission: CreateInvestigationRequest) -> InvestigationRun:
+    def submit(
+        self, submission: CreateInvestigationRequest, *, run_id: str | None = None
+    ) -> InvestigationRun:
         if not self._capacity.acquire(blocking=False):
             raise JobCapacityError("Investigation queue is full")
-        run_id = f"{_now().strftime('%Y%m%dT%H%M%SZ')}-{uuid4().hex[:10]}"
+        run_id = run_id or new_run_id()
+        if not re.fullmatch(r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{10}", run_id):
+            self._capacity.release()
+            raise ValueError("Invalid run id")
         reference = (
             str(submission.issue.url)
             if submission.issue.kind == "url"
@@ -167,14 +180,28 @@ class JobManager:
             issue_reference=reference,
         )
         stop = threading.Event()
+        job_file_created = False
         try:
             with self._lock:
+                if run_id in self._jobs or (self.store.run_dir(run_id) / "job.json").exists():
+                    raise ValueError("Run id already exists")
                 self._jobs[run_id] = job
                 self._submissions[run_id] = submission
                 self._stops[run_id] = stop
                 self.store.write_job(job)
+                job_file_created = True
                 self._futures[run_id] = self._executor.submit(self._execute, run_id)
         except Exception:
+            with self._lock:
+                self._jobs.pop(run_id, None)
+                self._submissions.pop(run_id, None)
+                self._stops.pop(run_id, None)
+                self._futures.pop(run_id, None)
+                if job_file_created:
+                    try:
+                        self.store.remove_unstarted_job(run_id)
+                    except OSError:
+                        pass
             self._capacity.release()
             raise
         return job.model_copy(deep=True)
@@ -282,10 +309,22 @@ class JobManager:
                 )
         finally:
             timer.cancel()
+            callback = self.completion_callback
+            if callback is not None:
+                try:
+                    callback(self.get(run_id))
+                except Exception:
+                    # Metadata promotion must not turn a completed agent run into a worker error.
+                    logging.getLogger(__name__).exception(
+                        "post-run metadata callback failed for %s", run_id
+                    )
             with self._lock:
                 self._submissions.pop(run_id, None)
                 self._stops.pop(run_id, None)
             self._capacity.release()
+
+    def set_completion_callback(self, callback: CompletionCallback | None) -> None:
+        self.completion_callback = callback
 
     def _handle_event(self, run_id: str, event: dict[str, Any]) -> None:
         changes: dict[str, Any] = {"last_sequence": int(event.get("sequence") or 0)}

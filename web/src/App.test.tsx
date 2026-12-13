@@ -1,72 +1,141 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { WorkspaceInvestigation } from "./api/client";
 import App from "./App";
 
 class MockEventSource {
-  onmessage: ((event: MessageEvent) => void) | null = null;
-  constructor(_url: string) {}
+  static instances: MockEventSource[] = [];
+  closed = false;
+  constructor(_url: string) { MockEventSource.instances.push(this); }
   addEventListener() {}
-  close() {}
+  close() { this.closed = true; }
 }
 
-beforeEach(() => {
-  vi.stubGlobal("EventSource", MockEventSource);
-});
+type FakeRecord = WorkspaceInvestigation;
+function makeWorkspace(id = "workspace-1", name = "marshmallow") {
+  return { id, name, repository_url: "https://github.com/example/repo.git", created_at: "2026-12-12T00:00:00Z", updated_at: "2026-12-12T00:00:00Z", investigation_count: 1, origin: "legacy" as const };
+}
+function makeRecord(id: string, name: string, commit = "a".repeat(40)): WorkspaceInvestigation {
+  return {
+    run_id: id, investigation_id: `record-${id}`, latest_attempt_run_id: id, current_report_run_id: null,
+    name, workspace_id: "workspace-1", name_updated_at: "2026-12-12T00:00:00Z", parameters_source: "exact",
+    state: "succeeded" as const, phase: "finished" as const, created_at: "2026-12-12T00:00:00Z", updated_at: "2026-12-12T00:01:01Z",
+    started_at: "2026-12-12T00:00:01Z", finished_at: "2026-12-12T00:01:01Z", repository_url: "https://github.com/example/repo.git", commit,
+    issue_kind: "text" as const, issue_reference: name, outcome: "insufficient_evidence" as const, end_reason: "insufficient_evidence",
+    error: null, last_sequence: 0, report_available: false,
+  };
+}
+const jsonResponse = (body: unknown, status = 200) => ({ ok: status < 400, status, statusText: status === 404 ? "Not Found" : "OK", json: async () => body });
 
-afterEach(() => {
-  vi.unstubAllGlobals();
-  localStorage.clear();
-  window.history.replaceState(null, "", "/");
-});
+function mockApi(spaces = [makeWorkspace()], initial: FakeRecord[] = [makeRecord("run-a", "Issue A")]) {
+  const calls: Array<{ url: string; method: string; body: any }> = [];
+  const runs = [...initial];
+  const workspaces = [...spaces];
+  const requestFor = (item: FakeRecord) => ({ commit: item.commit, issue: { kind: "text", title: item.issue_reference, body: "Issue body" }, max_steps: 12, format_retries: 1, max_model_requests: 16, rerank: false });
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input); const method = init?.method ?? "GET"; const body = init?.body ? JSON.parse(String(init.body)) : null;
+    calls.push({ url, method, body });
+    if (url.endsWith("/workspaces") && method === "GET") return jsonResponse({ items: workspaces });
+    if (url.endsWith("/workspaces") && method === "POST") {
+      const created = makeWorkspace("workspace-new", body.name || "repo"); created.repository_url = body.repository_url;
+      workspaces.unshift(created); return jsonResponse(created, 201);
+    }
+    const wsMatch = url.match(/\/workspaces\/([^/]+)$/);
+    if (wsMatch && method === "PATCH") { const current = workspaces.find((item) => item.id === wsMatch[1]); if (current) current.name = body.name; return jsonResponse(current); }
+    if (wsMatch && method === "DELETE") return jsonResponse({ deleted: true, message: "deleted" });
+    const recordList = url.match(/\/workspaces\/([^/]+)\/investigations$/);
+    if (recordList && method === "GET") return jsonResponse({ items: runs.filter((item) => item.workspace_id === recordList[1]) });
+    if (recordList && method === "POST") {
+      const item = makeRecord("run-new", body.issue?.title ?? "New issue", body.commit); item.investigation_id = "record-new"; item.workspace_id = recordList[1]; item.issue_reference = body.issue?.title ?? "New issue"; item.state = "queued"; item.outcome = null; item.report_available = false;
+      runs.unshift(item); const workspace = workspaces.find((value) => value.id === recordList[1]); if (workspace) workspace.investigation_count += 1;
+      return jsonResponse({ run_id: item.run_id, investigation_id: item.investigation_id, state: "queued", status_url: "", events_url: "" }, 202);
+    }
+    const recordParams = url.match(/\/workspaces\/([^/]+)\/investigations\/([^/]+)\/parameters$/);
+    if (recordParams) { const item = runs.find((entry) => entry.investigation_id === recordParams[2]); if (!item) return jsonResponse({ detail: "Not Found" }, 404); return jsonResponse({ run_id: item.run_id, investigation_id: item.investigation_id, workspace_id: item.workspace_id, name: item.name, parameters_source: item.parameters_source, parameters: requestFor(item) }); }
+    const recordDetail = url.match(/\/workspaces\/([^/]+)\/investigations\/([^/]+)$/);
+    if (recordDetail && method === "GET") return jsonResponse(runs.find((entry) => entry.investigation_id === recordDetail[2]) ?? { detail: "Not Found" }, runs.some((entry) => entry.investigation_id === recordDetail[2]) ? 200 : 404);
+    const rerun = url.match(/\/workspaces\/([^/]+)\/investigations\/([^/]+)\/reruns$/);
+    if (rerun && method === "POST") {
+      const item = runs.find((entry) => entry.investigation_id === rerun[2]); if (!item) return jsonResponse({ detail: "Not Found" }, 404);
+      const runId = `attempt-${calls.length}`; const next = { ...item, run_id: runId, latest_attempt_run_id: runId, commit: body.commit, issue_reference: body.issue?.title ?? "Changed issue", issue_kind: body.issue?.kind ?? "text", state: "queued" as const, outcome: null, report_available: !!item.current_report_run_id };
+      Object.assign(item, next); return jsonResponse({ run_id: runId, investigation_id: item.investigation_id, state: "queued", status_url: "", events_url: "" }, 202);
+    }
+    const runPatch = url.match(/\/investigations\/([^/]+)$/);
+    if (runPatch && method === "PATCH") { const item = runs.find((entry) => entry.investigation_id === runPatch[1] || entry.run_id === runPatch[1]); if (item) item.name = body.name; return jsonResponse(item); }
+    if (runPatch && method === "DELETE") { const index = runs.findIndex((entry) => entry.investigation_id === runPatch[1] || entry.run_id === runPatch[1]); if (index >= 0) runs.splice(index, 1); return jsonResponse({ deleted: true, message: "deleted" }); }
+    if (url.includes("/parameters")) { const id = url.split("/").at(-2) ?? ""; const item = runs.find((entry) => entry.run_id === id) ?? initial[0]; return jsonResponse({ run_id: id, workspace_id: item.workspace_id, name: item.name, parameters_source: item.parameters_source, parameters: requestFor(item) }); }
+    if (url.endsWith("/report")) return jsonResponse({ detail: "Not Found" }, 404);
+    if (url.includes("/events")) return new Response(": heartbeat\n\n", { status: 200, headers: { "Content-Type": "text/event-stream" } });
+    const id = url.split("/").at(-1) ?? "";
+    const item = runs.find((entry) => entry.run_id === id);
+    return item ? jsonResponse(item) : jsonResponse({ run_id: id, state: "queued", phase: "accepted", report_available: false }, 200);
+  }));
+  return { calls, runs, workspaces };
+}
 
-describe("investigation workbench", () => {
-  it("shows honest empty states when there are no saved runs", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ items: [] }) })));
-    const { container } = render(<App />);
-    expect(container.querySelector(".brand-github")).not.toBeNull();
-    expect(container.querySelector(".brand-divider")).not.toBeNull();
-    expect(container.querySelector(".brand-logo")?.textContent).toBe("RE");
-    expect(container.querySelector(".brand strong")?.textContent).toBe("RepoEvidence");
-    expect(container.querySelector(".brand strong")?.textContent).not.toContain("Agent");
-    expect(container.querySelector(".form-field--repo svg path")?.getAttribute("fill")).toBe("currentColor");
-    await waitFor(() => expect(screen.getByText("本地暂无调查记录。提交 Issue 后会显示在这里。")).toBeDefined());
-    expect(screen.getByText("尚未选择调查")).toBeDefined();
-    expect(screen.getByText("暂无调查报告")).toBeDefined();
+beforeEach(() => { MockEventSource.instances = []; vi.stubGlobal("EventSource", MockEventSource); });
+afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); window.history.replaceState(null, "", "/"); });
+
+describe("工作区调查管理", () => {
+  it("展示空状态并允许创建工作区的自定义弹窗", async () => {
+    const mock = mockApi([], []); render(<App />);
+    expect(await screen.findByText("暂无工作区。新建一个仓库工作区即可开始调查。")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: /新建/ }));
+    const dialog = screen.getByRole("dialog", { name: "新建工作区" });
+    fireEvent.change(within(dialog).getByLabelText(/GitHub 仓库 URL/) as HTMLInputElement, { target: { value: "https://github.com/acme/engine.git" } });
+    expect((within(dialog).getByLabelText("工作区名称") as HTMLInputElement).value).toBe("engine");
+    fireEvent.click(within(dialog).getByRole("button", { name: "创建工作区" }));
+    await waitFor(() => expect(mock.calls.some((call) => call.method === "POST" && call.url.endsWith("/workspaces"))).toBe(true));
+    expect(await screen.findByDisplayValue("https://github.com/acme/engine.git")).toBeDefined();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("loads persisted run history and presents the real input form", async () => {
-    const persistedRun = {
-      run_id: "20261211T000000Z-aaaaaaaaaa",
-      state: "failed",
-      phase: "finished",
-      created_at: "2026-12-11T00:00:00Z",
-      updated_at: "2026-12-11T00:00:00Z",
-      repository_url: "https://github.com/example/project.git",
-      commit: "a".repeat(40),
-      issue_kind: "text",
-      issue_reference: "Persisted issue",
-      end_reason: "worker_error",
-      error: "IssueFetchError: GitHub API rate limit exceeded",
-      last_sequence: 0,
-      report_available: false,
-    };
-    vi.stubGlobal("fetch", vi.fn(async (url: string) => ({
-      ok: true,
-      json: async () => url.endsWith("/investigations") ? { items: [persistedRun] } : persistedRun,
-    })));
+  it("按稳定调查记录显示历史，并保持两个面板可独立折叠", async () => {
+    mockApi(); render(<App />);
+    expect(await screen.findByText("Issue A")).toBeDefined();
+    await waitFor(() => expect(screen.getByDisplayValue("a".repeat(40))).toBeDefined());
+    fireEvent.click(screen.getByRole("button", { name: "收起当前调查栏" }));
+    expect(localStorage.getItem("repoevidence.investigation-panel-collapsed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "展开当前调查" }));
+    fireEvent.click(screen.getByRole("button", { name: "收起工作区" }));
+    expect(localStorage.getItem("repoevidence.workspace-sidebar-collapsed")).toBe("true");
+  });
 
-    render(<App />);
+  it("重新调查使用新 Run 但不增加可见记录，并允许修改 Issue 与 Commit", async () => {
+    const mock = mockApi(); render(<App />);
+    await screen.findByText("Issue A");
+    await waitFor(() => expect((screen.getByLabelText("固定 Commit SHA") as HTMLInputElement).value).toBe("a".repeat(40)));
+    fireEvent.change(screen.getByLabelText("固定 Commit SHA"), { target: { value: "b".repeat(40) } });
+    fireEvent.click(screen.getByRole("button", { name: "重新调查" }));
+    const dialog = screen.getByRole("dialog", { name: "确认重新调查" });
+    expect(within(dialog).getByText(/成功后更新当前调查结果，不新增调查记录/)).toBeDefined();
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认重新调查" }));
+    await waitFor(() => expect(mock.calls.some((call) => call.url.endsWith("/reruns") && call.body?.commit === "b".repeat(40))).toBe(true));
+    expect(mock.runs).toHaveLength(1);
+    expect(mock.runs[0].investigation_id).toBe("record-run-a");
+    expect(mock.runs[0].name).toBe("Issue A");
+    expect(screen.getAllByText("Issue A").length).toBeGreaterThan(0);
+  });
 
-    expect(screen.getByLabelText("GitHub 仓库 URL")).toBeDefined();
-    expect(screen.getByLabelText("固定 Commit SHA")).toBeDefined();
-    expect(screen.getByText("开始调查")).toBeDefined();
-    await waitFor(() => expect(screen.getByText("Persisted issue")).toBeDefined());
-    expect(screen.getAllByText("执行失败").length).toBeGreaterThan(0);
-    expect(await screen.findByText("调查执行失败")).toBeDefined();
-    expect(screen.getAllByText(/GitHub API 触发限流/)).toHaveLength(2);
-    expect(screen.getByText("失败于获取 Issue")).toBeDefined();
-    expect(screen.getByText("阶段：获取 Issue · worker_error")).toBeDefined();
-    expect(screen.getByText("调查失败，报告未生成")).toBeDefined();
-    expect(screen.queryByText(/正在等待真实执行事件/)).toBeNull();
+  it("另存为新调查会创建独立记录", async () => {
+    const mock = mockApi(); render(<App />);
+    await screen.findByText("Issue A");
+    await waitFor(() => expect((screen.getByLabelText("固定 Commit SHA") as HTMLInputElement).value).toBe("a".repeat(40)));
+    fireEvent.change(screen.getByLabelText("固定 Commit SHA"), { target: { value: "c".repeat(40) } });
+    fireEvent.click(screen.getByRole("button", { name: "另存为新调查" }));
+    await waitFor(() => expect(mock.calls.some((call) => call.method === "POST" && call.url.endsWith("/investigations") && call.body?.commit === "c".repeat(40))).toBe(true));
+    expect(mock.runs).toHaveLength(2);
+  });
+
+  it("通过统一确认弹窗软删除调查，不调用浏览器原生确认", async () => {
+    const mock = mockApi(); render(<App />);
+    await screen.findByText("Issue A");
+    fireEvent.click(screen.getByLabelText("Issue A 调查菜单"));
+    const menu = screen.getByLabelText("Issue A 调查菜单").closest("details")!;
+    fireEvent.click(within(menu).getByRole("button", { name: "删除调查" }));
+    const dialog = screen.getByRole("dialog", { name: "删除调查" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认删除" }));
+    await waitFor(() => expect(mock.calls.some((call) => call.method === "DELETE" && call.url.endsWith("record-run-a"))).toBe(true));
+    expect(screen.queryByText("Issue A")).toBeNull();
   });
 });

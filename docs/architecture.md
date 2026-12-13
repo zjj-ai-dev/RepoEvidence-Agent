@@ -46,6 +46,24 @@ React form/history
   -> report and Manifest-authorized source endpoints
 ```
 
+Workspace ownership is managed by WorkspaceService and a small sqlite3 database. A stable
+investigation record may point to many isolated Agent Runs; each Run retains its own request,
+job.json, Trace, report, Snapshot, Manifest and source evidence. Reruns reserve a new Run ID and
+promote its report transactionally only after report validation. Failed and cancelled attempts
+leave the last successful report visible. On API startup, existing job.json records are imported
+idempotently and grouped by normalized GitHub owner/repository while preserving run IDs and all
+result artifacts. Unparseable metadata and
+unsupported repository URLs are recorded as migration warnings; artifact files remain
+untouched. SQLite stores workspace/run names, ownership, original run inputs and soft-delete
+timestamps only. job.json remains authoritative for execution status and artifact availability.
+
+Every SQLite operation creates and closes its own connection. Foreign-key checks, WAL and a
+10-second busy timeout are enabled. A process-local lock serializes run reservation/submission
+against workspace deletion; a refused JobManager submission rolls back its reserved metadata.
+On restart, an incomplete reservation without job.json is hidden and recorded as a warning.
+The migration importer recognizes existing database rows, including soft-deleted ones, so it
+does not recreate deleted records.
+
 The default capacity is one running and eight queued investigations. A 900-second wall-clock
 timer requests cooperative cancellation; Provider requests have a 90-second default timeout,
 logical Agent turns are bounded, and provider retries/fallbacks share a hard request budget.

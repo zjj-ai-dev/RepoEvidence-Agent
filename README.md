@@ -10,6 +10,9 @@ SWE-bench. Its output is an auditable investigation report with a bounded JSONL 
 
 ## What is implemented
 
+- Repository workspaces with independent Issue runs, SQLite metadata, history migration,
+  rename controls and soft deletion while preserving artifact files.
+
 - Green-Agent-derived native Python model/tool loop and OpenAI-compatible provider.
 - Commit-fixed repository snapshots and a manifest-bound read-only workspace.
 - `glob`, `grep`, `read`, `find_symbol`, `read_symbol`, and `retrieve_code` tools.
@@ -176,6 +179,17 @@ the fixed registry, safety boundary, stall guard, snapshot/manifest layer, retri
 evidence validation, orchestration, reports, traces, tests, and evaluation. See
 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and
 [`src/repoevidence/vendor/green_agent/UPSTREAM.md`](src/repoevidence/vendor/green_agent/UPSTREAM.md).
+
+## Workspace management
+
+Create a workspace for each fixed GitHub repository, then submit multiple Issue investigations
+with independent commits and request budgets. The repository URL cannot be changed after
+creation. Renames persist in SQLite; deleting a run or workspace hides it from normal APIs and
+the tree without removing its report, trace, Snapshot or Manifest files.
+
+The API imports legacy job metadata at startup. It retains each run ID and current job/report
+state. Older job files did not persist every advanced request option, so their Issue and commit
+are recovered from reports when possible and their other run controls use documented defaults.
 
 ## Limits
 

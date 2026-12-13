@@ -15,6 +15,11 @@ env.docker
 # Snapshot/index/model caches and model-generated run artifacts may contain
 # cloned code or bounded source excerpts; never commit them.
 .repoevidence/
+*.sqlite
+*.sqlite3
+*.db
+*-wal
+*-shm
 results/
 .network-*/
 evaluation/results/*.tmp

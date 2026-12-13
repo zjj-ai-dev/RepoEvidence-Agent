@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 export type IconName =
   | "branch" | "repo" | "github" | "commit" | "link" | "file" | "code" | "search"
   | "layers" | "clock" | "check" | "warning" | "x" | "play" | "stop"
-  | "download" | "copy" | "history" | "chevron" | "shield" | "list" | "terminal";
+  | "download" | "copy" | "history" | "chevron" | "shield" | "list" | "terminal" | "plus";
 
 const drawings: Record<IconName, ReactNode> = {
   branch: <><circle cx="6" cy="3" r="2" /><circle cx="6" cy="21" r="2" /><circle cx="18" cy="6" r="2" /><path d="M6 5v14M18 8a6 6 0 0 1-6 6H6" /></>,
@@ -28,6 +28,7 @@ const drawings: Record<IconName, ReactNode> = {
   shield: <><path d="m12 2 8 3v6c0 5-3 8-8 11-5-3-8-6-8-11V5l8-3Z" /><path d="m9 12 2 2 4-4" /></>,
   list: <><path d="M9 6h12M9 12h12M9 18h12M3 6h2M3 12h2M3 18h2" /></>,
   terminal: <><rect x="2" y="3" width="20" height="18" rx="2" /><path d="m6 8 4 4-4 4m7 0h5" /></>,
+  plus: <path d="M12 5v14M5 12h14" />,
 };
 
 export function Icon({ name, size = 18, className = "" }: { name: IconName; size?: number; className?: string }) {

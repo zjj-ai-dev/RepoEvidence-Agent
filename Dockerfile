@@ -12,7 +12,7 @@ RUN apt-get update \
 COPY pyproject.toml README.md ./
 COPY src ./src
 RUN python -m pip install --no-cache-dir ".[web]" \
-    && mkdir -p /data/snapshots /data/indexes /data/models /data/results /data/logs \
+    && mkdir -p /data/snapshots /data/indexes /data/models /data/results /data/logs /data/db \
     && chown -R app:app /app /data
 
 USER app

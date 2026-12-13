@@ -7,12 +7,15 @@ services:
       dockerfile: Dockerfile
     env_file:
       - ./env.docker
+    environment:
+      REPOEVIDENCE_DB_PATH: /data/db/repoevidence.db
     volumes:
       - snapshots:/data/snapshots
       - indexes:/data/indexes
       - models:/data/models
       - results:/data/results
       - logs:/data/logs
+      - database:/data/db
     expose:
       - "8000"
     healthcheck:
@@ -53,3 +56,4 @@ volumes:
   models:
   results:
   logs:
+  database:
