@@ -90,11 +90,11 @@ pydicom 这次成功 Run 使用**粘贴描述**，其报告没有 Issue URL；�
 
 ## 快速启动
 
-需要 Git、Docker Desktop / Docker Compose，以及支持 OpenAI-compatible Chat Completions Tool Calling 的自有模型服务。仓库尚未配置 Git remote；发布后将命令中的 `USERNAME` 替换为实际 GitHub 用户名。
+需要 Git、Docker Desktop / Docker Compose，以及支持 OpenAI-compatible Chat Completions Tool Calling 的自有模型服务。
 
 ```powershell
-git clone https://github.com/USERNAME/RepoEvidence.git
-cd RepoEvidence
+git clone https://github.com/zjj-ai-dev/RepoEvidence-Agent.git
+cd RepoEvidence-Agent
 Copy-Item env.docker.example env.docker
 ```
 
@@ -156,4 +156,4 @@ docs/                  架构、API、部署、评测和学习文档
 
 Agent Runtime 选择性衍生自 [Green-Agent](https://github.com/w512/Green-Agent)，保留其 [MIT 许可与版权声明](src/repoevidence/vendor/green_agent/LICENSE)及[上游归属](src/repoevidence/vendor/green_agent/UPSTREAM.md)。`bm25s`、Sentence Transformers、Qwen Embedding、MiniLM Reranker、NumPy 与评测数据来源见[第三方声明](THIRD_PARTY_NOTICES.md)和[评测说明](docs/retrieval-evaluation.md)。模型权重和第三方仓库源码不随本仓库发布。
 
-**发布前待定：**项目根目录目前没有 RepoEvidence 自身的 `LICENSE`。上游 Green-Agent 的 MIT 许可只覆盖其上游代码；公开发布前应由项目作者确定 RepoEvidence 原创部分的授权方式并补齐许可证文件。
+
