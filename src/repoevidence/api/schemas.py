@@ -77,6 +77,8 @@ class CreateInvestigationRequest(ApiModel):
     format_retries: int = Field(default=1, ge=0, le=1)
     max_model_requests: int = Field(default=16, ge=1, le=40)
     rerank: bool = False
+    retrieval_mode: Literal["bm25", "dense", "hybrid"] = "bm25"
+    initial_retrieval: bool = False
 
     @model_validator(mode="after")
     def validate_repository(self) -> CreateInvestigationRequest:
@@ -168,6 +170,8 @@ class WorkspaceInvestigationRequest(ApiModel):
     format_retries: int = Field(default=1, ge=0, le=1)
     max_model_requests: int = Field(default=16, ge=1, le=40)
     rerank: bool = False
+    retrieval_mode: Literal["bm25", "dense", "hybrid"] = "bm25"
+    initial_retrieval: bool = False
 
 
 class Workspace(ApiModel):

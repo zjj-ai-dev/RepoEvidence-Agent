@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -52,7 +53,9 @@ def create_app(
             format_retries=submission.format_retries,
             max_model_requests=submission.max_model_requests,
             rerank_enabled=submission.rerank,
-            rerank_model=DEFAULT_RERANK_MODEL,
+            retrieval_mode=submission.retrieval_mode,
+            initial_retrieval=submission.initial_retrieval,
+            rerank_model=os.getenv("REPOEVIDENCE_RERANK_MODEL", DEFAULT_RERANK_MODEL),
         ),
     )
     jobs.set_completion_callback(workspaces.on_run_completed)
@@ -76,6 +79,7 @@ def create_app(
     app.state.workspace_database = workspace_database
     app.state.workspaces = workspaces
     app.state.workspace_migration = {"workspaces": 0, "investigations": 0, "warnings": 0}
+
     @app.exception_handler(RequestValidationError)
     async def validation_error(_request: Request, error: RequestValidationError) -> JSONResponse:
         # FastAPI's default 422 embeds the original input, including pasted Issue text.

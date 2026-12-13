@@ -1,6 +1,6 @@
 import { fireEvent, render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { EvidenceValidation, InvestigationReport } from "./api/client";
+import type { EvidenceValidation, InvestigationReport, InvestigationRun } from "./api/client";
 import { ReportPanel } from "./ReportPanel";
 
 function evidence(symbol: string, start: number, end: number): EvidenceValidation {
@@ -74,6 +74,14 @@ function renderReport(value: InvestigationReport, onEvidence = vi.fn()) {
 }
 
 describe("ReportPanel related-file evidence links", () => {
+  it("uses the displayed report ID when attempt metadata points to another Run", () => {
+    const displayed = report([], []);
+    displayed.run_id = "run-success";
+    const attempt = { run_id: "run-failed", report_available: true, state: "failed" } as InvestigationRun;
+    const { getByRole } = render(<ReportPanel run={attempt} attempt={attempt} report={displayed} isPreviousReport source={null} activeEvidenceKey={null} sourceLoading={false} onEvidence={vi.fn()} />);
+    expect((getByRole("link", { name: "下载 MD" }) as HTMLAnchorElement).href).toContain("/run-success/report.md");
+    expect((getByRole("link", { name: "下载 JSON" }) as HTMLAnchorElement).href).toContain("/run-success/report.json");
+  });
   it("matches evidence by path and qualified symbol, without inventing unmatched line ranges", () => {
     const dateTime = evidence("DateTime._bind_to_schema", 1113, 1119);
     const list = evidence("List._bind_to_schema", 633, 639);
@@ -124,5 +132,39 @@ describe("ReportPanel related-file evidence links", () => {
       { path: "src/module.py", symbol: "", reason: "Legacy row" },
     ], [only]));
     expect(container.querySelector(".file-row")?.textContent).toContain("L7–9");
+  });
+});
+
+describe("ReportPanel retrieval metadata", () => {
+  it("shows observed retrieval outcomes and labels missing legacy fields as unrecorded", () => {
+    const legacy = report([], []);
+    const legacyView = renderReport(legacy);
+    expect(legacyView.container.textContent).toContain("旧报告未记录检索模式、索引或缓存状态。");
+    legacyView.unmount();
+
+    const current = report([], []);
+    current.retrieval_info = {
+      requested_mode: "hybrid",
+      effective_mode: "bm25",
+      retrieval_execution_status: "degraded",
+      retrieval_query_count: 2,
+      retrieval_success_count: 1,
+      initial_retrieval_requested: true,
+      initial_retrieval_status: "failed",
+      snapshot_cache_status: "snapshot_cache_hit",
+      chunk_cache_hit: true,
+      bm25_index_status: "loaded",
+      dense_index_status: "unavailable",
+      embedding_model_status: "failed",
+      rerank_requested: false,
+      rerank_applied: false,
+      warnings: ["Dense retrieval unavailable; using BM25."],
+    };
+    const currentView = renderReport(current);
+    const text = currentView.container.textContent ?? "";
+    expect(text).toContain("Hybrid 混合 → BM25 关键词");
+    expect(text).toContain("命中");
+    expect(text).toContain("不可用");
+    expect(text).toContain("Dense retrieval unavailable; using BM25.");
   });
 });

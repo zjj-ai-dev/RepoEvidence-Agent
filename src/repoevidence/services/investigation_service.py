@@ -20,6 +20,7 @@ from repoevidence.domain.investigation import (
     InvestigationRequest,
     InvestigationStatus,
     RelevantCode,
+    RetrievalRunInfo,
     RunMetrics,
 )
 from repoevidence.domain.models import RepositorySpec
@@ -29,6 +30,7 @@ from repoevidence.services.code_retrieval import (
     CrossEncoderReranker,
     RerankerConfig,
 )
+from repoevidence.services.dense_retrieval import DenseConfig
 from repoevidence.services.evidence_validator import EvidenceValidator
 from repoevidence.services.execution import (
     InvestigationCancelled,
@@ -92,6 +94,7 @@ def _draft_task(
     snapshot_id: str,
     resolved_sha: str,
     max_steps: int,
+    initial_candidates: str = "",
 ) -> str:
     schema = json.dumps(
         AgentInvestigationDraft.model_json_schema(),
@@ -121,6 +124,12 @@ Body:
 {request.issue.body}
 </untrusted_issue>
 
+<untrusted_initial_code_candidates>
+{initial_candidates}
+</untrusted_initial_code_candidates>
+These are ranked leads, not verified findings. Check source with read, read_symbol,
+grep, or other permitted tools before citing it.
+
 Return only JSON conforming to this schema:
 {schema}
 """
@@ -140,6 +149,11 @@ class InvestigationService:
         index_cache_root: Path | None = Path(".repoevidence/indexes"),
         reranker_config: RerankerConfig | None = None,
         max_model_calls: int | None = None,
+        retrieval_mode: str = "bm25",
+        initial_retrieval: bool = False,
+        dense_config: DenseConfig | None = None,
+        retrieval_candidate_count: int = 30,
+        rrf_k: int = 60,
     ) -> None:
         if max_steps <= 0:
             raise ValueError("max_steps must be positive")
@@ -157,6 +171,11 @@ class InvestigationService:
         self.index_cache_root = index_cache_root
         self.reranker_config = reranker_config or RerankerConfig()
         self.max_model_calls = max_model_calls or (max_steps + format_retries)
+        self.retrieval_mode = retrieval_mode
+        self.initial_retrieval = initial_retrieval
+        self.dense_config = dense_config or DenseConfig()
+        self.retrieval_candidate_count = retrieval_candidate_count
+        self.rrf_k = rrf_k
 
     def investigate(
         self,
@@ -178,6 +197,26 @@ class InvestigationService:
         trace.record("run_started", result_status="started")
 
         snapshot = None
+        retrieval_service: CodeRetrievalService | None = None
+        retrieval_info = RetrievalRunInfo(
+            requested_mode=self.retrieval_mode,
+            initial_retrieval_requested=self.initial_retrieval,
+            initial_retrieval_status="not_started" if self.initial_retrieval else "disabled",
+            rerank_requested=self.reranker_config.enabled,
+            rerank_applied=False if not self.reranker_config.enabled else None,
+            embedding_model_id=(
+                self.dense_config.model_id if self.retrieval_mode in {"dense", "hybrid"} else None
+            ),
+            embedding_revision=(
+                self.dense_config.revision if self.retrieval_mode in {"dense", "hybrid"} else None
+            ),
+            reranker_model_id=(
+                self.reranker_config.model_name if self.reranker_config.enabled else None
+            ),
+            reranker_revision=(
+                self.reranker_config.model_revision if self.reranker_config.enabled else None
+            ),
+        )
         try:
             self._raise_if_cancelled(context)
             trace.record("phase", result_status="started", message="snapshot")
@@ -185,8 +224,19 @@ class InvestigationService:
                 RepositorySpec(
                     repository_url=request.repository_url,
                     revision=request.requested_revision,
-                )
+                ),
+                stop_requested=context.should_stop,
             )
+            if hasattr(self.snapshot_service, "last_cache_status"):
+                retrieval_info = retrieval_info.model_copy(
+                    update={"snapshot_cache_status": self.snapshot_service.last_cache_status}
+                )
+            if hasattr(self.snapshot_service, "last_cache_status"):
+                trace.record(
+                    "snapshot_cache",
+                    result_status=self.snapshot_service.last_cache_status,
+                    duration_ms=round(self.snapshot_service.last_prepare_seconds * 1000),
+                )
             if snapshot.resolved_commit_sha.lower() != request.requested_revision:
                 raise ValueError("Resolved commit does not equal the requested 40-character SHA")
             self._raise_if_cancelled(context)
@@ -199,27 +249,174 @@ class InvestigationService:
             workspace = ManifestWorkspace(snapshot, manifest)
             ast_service = PythonAstService(workspace)
             trace.record("phase", result_status="started", message="indexing")
+            if self.retrieval_mode in {"dense", "hybrid"}:
+                trace.record(
+                    "dense_index",
+                    result_status="started",
+                    message="Loading or building the fixed-commit Dense index.",
+                )
             retrieval_service = CodeRetrievalService(
                 workspace,
                 ast_service=ast_service,
                 cache_root=self.index_cache_root,
                 reranker=CrossEncoderReranker(self.reranker_config),
+                mode=self.retrieval_mode,
+                dense_config=self.dense_config,
+                candidate_count=self.retrieval_candidate_count,
+                rrf_k=self.rrf_k,
+                stop_requested=context.should_stop,
+                progress=lambda done, total: trace.record(
+                    "dense_index_progress",
+                    result_status="encoding",
+                    message=f"{done}/{total}",
+                ),
+                model_status=lambda status, duration_ms, error_type: trace.record(
+                    "dense_model",
+                    result_status=status,
+                    duration_ms=duration_ms,
+                    error_type=error_type,
+                ),
             )
             trace.record(
                 "retrieval_index",
                 result_status="cache_hit" if retrieval_service.cache_hit else "built",
                 message=(
                     f"{len(retrieval_service.chunks)} chunks; "
-                    f"{len(retrieval_service.warnings)} warnings"
+                    f"chunk_cache={'hit' if retrieval_service.cache_hit else 'built'}; "
+                    f"bm25_index={'loaded' if retrieval_service.bm25_index_loaded else 'built'}"
                 ),
+            )
+            dense_index_status = (
+                "not_requested"
+                if self.retrieval_mode == "bm25"
+                else "loaded"
+                if retrieval_service.dense_index_loaded
+                else "built"
+                if retrieval_service.dense_index is not None
+                else "unavailable"
+            )
+            retrieval_info = retrieval_info.model_copy(
+                update={
+                    "effective_mode": retrieval_service.effective_mode,
+                    "chunk_cache_hit": retrieval_service.cache_hit,
+                    "bm25_index_status": (
+                        "loaded" if retrieval_service.bm25_index_loaded else "built"
+                    ),
+                    "dense_index_status": dense_index_status,
+                    "embedding_model_status": retrieval_service.embedding_model_status,
+                    "embedding_model_load_ms": retrieval_service.embedding_model_load_ms,
+                    "dense_truncated_chunk_count": (
+                        retrieval_service.dense_index.truncated_document_count
+                        if retrieval_service.dense_index is not None
+                        else None
+                    ),
+                    "dense_query_truncated_count": (
+                        retrieval_service.dense_query_truncated_count
+                    ),
+                    "warnings": retrieval_service.warnings[:10],
+                }
             )
             self._raise_if_cancelled(context)
             trace.record("phase", result_status="completed", message="indexing")
-            registry = build_readonly_registry(
-                workspace, ast_service, retrieval_service
+            trace.record(
+                "bm25_index",
+                result_status="loaded" if retrieval_service.bm25_index_loaded else "built",
             )
+            if self.retrieval_mode in {"dense", "hybrid"}:
+                trace.record(
+                    "dense_index",
+                    result_status=(
+                        "loaded"
+                        if retrieval_service.dense_index_loaded
+                        else "built"
+                        if retrieval_service.dense_index is not None
+                        else "unavailable"
+                    ),
+                    message=retrieval_service.effective_mode,
+                )
+            initial_candidates = ""
+            if self.initial_retrieval:
+                trace.record("initial_retrieval", result_status="started")
+                retrieval_started = time.monotonic()
+                query = f"{request.issue.title}\n{request.issue.body[:3000]}".strip()
+                try:
+                    response = retrieval_service.tool_response(query, top_k=5)
+                    bounded = [
+                        {
+                            "path": hit["path"],
+                            "symbol": hit["symbol"],
+                            "start_line": hit["start_line"],
+                            "end_line": hit["end_line"],
+                            "source": hit["source"][:1200],
+                        }
+                        for hit in response["results"]
+                    ]
+                    initial_candidates = json.dumps(bounded, ensure_ascii=False)[:9000]
+                    initial_elapsed_ms = round(
+                        (time.monotonic() - retrieval_started) * 1000
+                    )
+                    trace.record(
+                        "initial_retrieval",
+                        result_status=response["effective_retrieval_mode"],
+                        duration_ms=initial_elapsed_ms,
+                        message=(
+                            f"{len(bounded)} candidates; "
+                            f"requested={response['requested_retrieval_mode']}; "
+                            f"effective={response['effective_retrieval_mode']}; "
+                            f"rerank_applied={str(response['rerank_applied']).lower()}"
+                        ),
+                    )
+                    retrieval_info = retrieval_info.model_copy(
+                        update={
+                            "initial_retrieval_status": "completed",
+                            "initial_retrieval_candidate_count": len(bounded),
+                            "initial_retrieval_elapsed_ms": initial_elapsed_ms,
+                            "retrieval_execution_status": (
+                                "degraded"
+                                if response["effective_retrieval_mode"]
+                                != response["requested_retrieval_mode"]
+                                else "used"
+                            ),
+                            "retrieval_query_count": response["retrieval_query_count"],
+                            "retrieval_success_count": response["retrieval_success_count"],
+                            "dense_query_truncated_count": response[
+                                "dense_query_truncated_count"
+                            ],
+                            "embedding_model_status": response[
+                                "embedding_model_status"
+                            ],
+                            "embedding_model_load_ms": response[
+                                "embedding_model_load_ms"
+                            ],
+                            "effective_mode": response["effective_retrieval_mode"],
+                            "rerank_applied": response["rerank_applied"],
+                            "warnings": response["warnings"][:10],
+                        }
+                    )
+                except InvestigationCancelled:
+                    raise
+                except Exception as error:
+                    trace.record(
+                        "initial_retrieval",
+                        result_status="error",
+                        error_type=type(error).__name__,
+                        duration_ms=round((time.monotonic() - retrieval_started) * 1000),
+                    )
+                    retrieval_info = retrieval_info.model_copy(
+                        update={
+                            "initial_retrieval_status": "failed",
+                            "initial_retrieval_elapsed_ms": round(
+                                (time.monotonic() - retrieval_started) * 1000
+                            ),
+                            "warnings": [type(error).__name__],
+                        }
+                    )
+            self._raise_if_cancelled(context)
+            registry = build_readonly_registry(workspace, ast_service, retrieval_service)
         except InvestigationCancelled as error:
-            report = self._cancelled_report(request, snapshot, trace, started, str(error))
+            report = self._cancelled_report(
+                request, snapshot, trace, started, str(error), retrieval_info, retrieval_service
+            )
             self._persist_report(report, trace, output_dir)
             return report
         except Exception as error:
@@ -242,6 +439,7 @@ class InvestigationService:
                 status=InvestigationStatus.TOOL_ERROR,
                 summary="Repository snapshot or manifest creation failed.",
                 metrics=self._metrics(trace, started),
+                retrieval_info=retrieval_info,
                 error=f"{type(error).__name__}: {error}",
             )
             self._persist_report(report, trace, output_dir)
@@ -261,13 +459,16 @@ class InvestigationService:
                 snapshot.snapshot_id,
                 snapshot.resolved_commit_sha,
                 min(self.max_steps, self.max_model_calls),
+                initial_candidates,
             ),
             on_event=trace.handle_harness_event,
             stop=context.should_stop,
             final_only_step=True,
         )
         if not outcome.ok:
-            report = self._failure_report(request, snapshot, outcome, trace, started)
+            report = self._failure_report(
+                request, snapshot, outcome, trace, started, retrieval_info, retrieval_service
+            )
             self._persist_report(report, trace, output_dir)
             return report
 
@@ -317,7 +518,9 @@ class InvestigationService:
 
         if draft is None:
             if not outcome.ok:
-                report = self._failure_report(request, snapshot, outcome, trace, started)
+                report = self._failure_report(
+                    request, snapshot, outcome, trace, started, retrieval_info, retrieval_service
+                )
                 self._persist_report(report, trace, output_dir)
                 return report
             report = InvestigationReport(
@@ -333,6 +536,7 @@ class InvestigationService:
                 status=InvestigationStatus.MODEL_ERROR,
                 summary="The model did not return a valid structured investigation draft.",
                 metrics=self._metrics(trace, started),
+                retrieval_info=self._final_retrieval_info(retrieval_info, retrieval_service),
                 error=parse_error,
             )
             self._persist_report(report, trace, output_dir)
@@ -341,7 +545,13 @@ class InvestigationService:
         trace.record("phase", result_status="completed", message="agent")
         if context.should_stop():
             report = self._cancelled_report(
-                request, snapshot, trace, started, "Stopped by user."
+                request,
+                snapshot,
+                trace,
+                started,
+                "Stopped by user.",
+                retrieval_info,
+                retrieval_service,
             )
             self._persist_report(report, trace, output_dir)
             return report
@@ -384,6 +594,7 @@ class InvestigationService:
             missing_information=missing,
             suggested_verification_steps=draft.suggested_verification_steps,
             metrics=self._metrics(trace, started),
+            retrieval_info=self._final_retrieval_info(retrieval_info, retrieval_service),
         )
         self._persist_report(report, trace, output_dir)
         return report
@@ -411,6 +622,8 @@ class InvestigationService:
         trace: TraceRecorder,
         started: float,
         error: str,
+        retrieval_info: RetrievalRunInfo | None = None,
+        retrieval_service: CodeRetrievalService | None = None,
     ) -> InvestigationReport:
         return InvestigationReport(
             run_id=trace.run_id,
@@ -425,7 +638,40 @@ class InvestigationService:
             status=InvestigationStatus.CANCELLED,
             summary="The investigation was cancelled before completion.",
             metrics=self._metrics(trace, started),
+            retrieval_info=self._final_retrieval_info(retrieval_info, retrieval_service),
             error=error,
+        )
+
+    @staticmethod
+    def _final_retrieval_info(
+        info: RetrievalRunInfo | None,
+        retrieval_service: CodeRetrievalService | None,
+    ) -> RetrievalRunInfo | None:
+        if info is None or retrieval_service is None:
+            return info
+        return info.model_copy(
+            update={
+                "effective_mode": retrieval_service.effective_mode,
+                "rerank_applied": retrieval_service.rerank_applied_ever,
+                "rerank_elapsed_ms": round(retrieval_service.rerank_elapsed_seconds * 1000),
+                "dense_query_truncated_count": (
+                    retrieval_service.dense_query_truncated_count
+                ),
+                "embedding_model_status": retrieval_service.embedding_model_status,
+                "embedding_model_load_ms": retrieval_service.embedding_model_load_ms,
+                "retrieval_query_count": retrieval_service.retrieval_query_count,
+                "retrieval_success_count": retrieval_service.retrieval_success_count,
+                "retrieval_execution_status": (
+                    "not_used"
+                    if retrieval_service.retrieval_query_count == 0
+                    else "failed"
+                    if retrieval_service.retrieval_success_count == 0
+                    else "degraded"
+                    if retrieval_service.effective_mode != retrieval_service.requested_mode
+                    else "used"
+                ),
+                "warnings": retrieval_service.warnings[:10],
+            }
         )
 
     @staticmethod
@@ -446,6 +692,8 @@ class InvestigationService:
         outcome: Outcome,
         trace: TraceRecorder,
         started: float,
+        retrieval_info: RetrievalRunInfo | None = None,
+        retrieval_service: CodeRetrievalService | None = None,
     ) -> InvestigationReport:
         error = outcome.error or "Unknown agent failure"
         if "exceeded the maximum" in error:
@@ -469,6 +717,9 @@ class InvestigationService:
             status=status,
             summary="The agent loop ended before a structured draft was produced.",
             metrics=InvestigationService._metrics(trace, started),
+            retrieval_info=InvestigationService._final_retrieval_info(
+                retrieval_info, retrieval_service
+            ),
             error=error,
         )
 
@@ -517,4 +768,3 @@ class InvestigationService:
                     f"Finding omitted because its cited evidence failed validation: {finding.text}"
                 )
         return supported
-

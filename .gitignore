@@ -9,7 +9,11 @@ build/
 dist/
 *.egg-info/
 .env
+.env.*
+!.env.example
 env.docker
+env.docker.*
+!env.docker.example
 .vscode/
 .idea/
 # Snapshot/index/model caches and model-generated run artifacts may contain
@@ -26,3 +30,11 @@ evaluation/results/*.tmp
 web/node_modules/
 web/dist/
 web/coverage/
+.coverage
+htmlcov/
+*.log
+*.safetensors
+*.npy
+*.npz
+*.pt
+*.pth

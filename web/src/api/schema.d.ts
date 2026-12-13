@@ -92,6 +92,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/investigations/{run_id}/report.json": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download Json Report */
+        get: operations["download_json_report_api_v1_investigations__run_id__report_json_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/investigations/{run_id}/source": {
         parameters: {
             query?: never;
@@ -324,6 +341,17 @@ export interface components {
              * @default false
              */
             rerank: boolean;
+            /**
+             * Retrieval Mode
+             * @default bm25
+             * @enum {string}
+             */
+            retrieval_mode: "bm25" | "dense" | "hybrid";
+            /**
+             * Initial Retrieval
+             * @default false
+             */
+            initial_retrieval: boolean;
         };
         /** CreateInvestigationResponse */
         CreateInvestigationResponse: {
@@ -469,6 +497,7 @@ export interface components {
             /** Suggested Verification Steps */
             suggested_verification_steps?: string[];
             metrics?: components["schemas"]["RunMetrics"];
+            retrieval_info?: components["schemas"]["RetrievalRunInfo"] | null;
             /** Error */
             error?: string | null;
         };
@@ -588,6 +617,62 @@ export interface components {
         RenameRequest: {
             /** Name */
             name: string;
+        };
+        /**
+         * RetrievalRunInfo
+         * @description Observed retrieval configuration and cache/model outcomes for one Run.
+         */
+        RetrievalRunInfo: {
+            /** Requested Mode */
+            requested_mode?: string | null;
+            /** Effective Mode */
+            effective_mode?: string | null;
+            /** Retrieval Execution Status */
+            retrieval_execution_status?: string | null;
+            /** Retrieval Query Count */
+            retrieval_query_count?: number | null;
+            /** Retrieval Success Count */
+            retrieval_success_count?: number | null;
+            /** Initial Retrieval Requested */
+            initial_retrieval_requested?: boolean | null;
+            /** Initial Retrieval Status */
+            initial_retrieval_status?: string | null;
+            /** Initial Retrieval Candidate Count */
+            initial_retrieval_candidate_count?: number | null;
+            /** Initial Retrieval Elapsed Ms */
+            initial_retrieval_elapsed_ms?: number | null;
+            /** Snapshot Cache Status */
+            snapshot_cache_status?: string | null;
+            /** Chunk Cache Hit */
+            chunk_cache_hit?: boolean | null;
+            /** Bm25 Index Status */
+            bm25_index_status?: string | null;
+            /** Dense Index Status */
+            dense_index_status?: string | null;
+            /** Embedding Model Status */
+            embedding_model_status?: string | null;
+            /** Embedding Model Load Ms */
+            embedding_model_load_ms?: number | null;
+            /** Dense Truncated Chunk Count */
+            dense_truncated_chunk_count?: number | null;
+            /** Dense Query Truncated Count */
+            dense_query_truncated_count?: number | null;
+            /** Rerank Requested */
+            rerank_requested?: boolean | null;
+            /** Rerank Applied */
+            rerank_applied?: boolean | null;
+            /** Rerank Elapsed Ms */
+            rerank_elapsed_ms?: number | null;
+            /** Embedding Model Id */
+            embedding_model_id?: string | null;
+            /** Embedding Revision */
+            embedding_revision?: string | null;
+            /** Reranker Model Id */
+            reranker_model_id?: string | null;
+            /** Reranker Revision */
+            reranker_revision?: string | null;
+            /** Warnings */
+            warnings?: string[];
         };
         /** RunMetrics */
         RunMetrics: {
@@ -800,6 +885,17 @@ export interface components {
              * @default false
              */
             rerank: boolean;
+            /**
+             * Retrieval Mode
+             * @default bm25
+             * @enum {string}
+             */
+            retrieval_mode: "bm25" | "dense" | "hybrid";
+            /**
+             * Initial Retrieval
+             * @default false
+             */
+            initial_retrieval: boolean;
         };
         /** WorkspaceList */
         WorkspaceList: {
@@ -1039,6 +1135,35 @@ export interface operations {
         };
     };
     get_markdown_report_api_v1_investigations__run_id__report_md_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_json_report_api_v1_investigations__run_id__report_json_get: {
         parameters: {
             query?: never;
             header?: never;

@@ -60,6 +60,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     investigate.add_argument("--rerank-model", default=DEFAULT_RERANK_MODEL)
     investigate.add_argument(
+        "--retrieval-mode", choices=("bm25", "dense", "hybrid"), default=None
+    )
+    investigate.add_argument("--initial-retrieval", action="store_true")
+    investigate.add_argument(
         "--allow-rerank-download",
         action="store_true",
         help="allow sentence-transformers to download the selected reranker",
@@ -97,6 +101,8 @@ def _run_investigate(args: argparse.Namespace) -> int:
         format_retries=args.format_retries,
         max_model_requests=args.max_model_requests,
         rerank_enabled=args.rerank,
+        retrieval_mode=args.retrieval_mode,
+        initial_retrieval=args.initial_retrieval,
         rerank_model=args.rerank_model,
         allow_rerank_download=args.allow_rerank_download,
     )

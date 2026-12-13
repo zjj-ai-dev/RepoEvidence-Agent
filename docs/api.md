@@ -51,7 +51,8 @@ deployment. JSON validation errors use FastAPI's `422` format. Unknown runs/arti
 | GET | `/api/v1/investigations/{run_id}` | 200 | Read durable state, phase, outcome and artifact availability. |
 | GET | `/api/v1/investigations/{run_id}/events` | 200 | Replay and follow JSONL trace events as SSE. Supports `Last-Event-ID` and `after`. |
 | GET | `/api/v1/investigations/{run_id}/report` | 200 | Return the validated structured report. |
-| GET | `/api/v1/investigations/{run_id}/report.md` | 200 | Download the Markdown report. |
+| GET | `/api/v1/investigations/{run_id}/report.md` | 200 | Render a Markdown download from that Run's stored JSON report; historical conclusions stay unchanged while old runs gain the current Chinese headings and explicit unrecorded metadata labels. |
+| GET | `/api/v1/investigations/{run_id}/report.json` | 200 | Download the same parsed JSON report shown by `/report`, with a descriptive filename. The stored historical artifact is unchanged. |
 | GET | `/api/v1/investigations/{run_id}/source` | 200 | Read at most 400 authorized lines using `path`, `start_line`, and `end_line`. |
 | POST | `/api/v1/investigations/{run_id}/cancel` | 200 | Request cooperative cancellation; running jobs first become `cancelling`. |
 | GET | `/api/v1/investigations` | 200 | Return up to 100 most-recent persisted Web runs. |

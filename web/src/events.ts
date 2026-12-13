@@ -10,6 +10,7 @@ export interface PhaseTrace {
   started?: TraceEvent;
   finished?: TraceEvent;
   indexEvent?: TraceEvent;
+  details?: TraceEvent[];
 }
 
 export interface ToolTrace {
@@ -42,6 +43,16 @@ export function buildTraceView(events: TraceEvent[]): { phases: PhaseTrace[]; st
       const phase = phases.get("indexing") ?? { name: "indexing" };
       phase.indexEvent = event;
       phases.set("indexing", phase);
+    }
+    const phaseForDetail = event.event_type === "snapshot_cache" ? "snapshot"
+      : ["bm25_index", "dense_index", "dense_index_progress", "dense_model", "initial_retrieval"].includes(event.event_type)
+        ? "indexing" : null;
+    if (phaseForDetail && (event.result_status !== "started" || event.event_type === "dense_index")) {
+      const phase = phases.get(phaseForDetail) ?? { name: phaseForDetail };
+      phase.details = event.event_type === "dense_index_progress"
+        ? [...(phase.details ?? []).filter((item) => item.event_type !== "dense_index_progress"), event]
+        : [...(phase.details ?? []), event];
+      phases.set(phaseForDetail, phase);
     }
     if (event.event_type === "agent_step") {
       steps.set(event.step, { number: event.step, started: event, last: event, tools: [], notes: [] });
@@ -97,6 +108,12 @@ export function eventLabel(event: TraceEvent): string {
     token_usage: "Token 用量",
     assistant_message: "Agent 消息",
     retrieval_index: "代码索引",
+    snapshot_cache: "仓库快照缓存",
+    bm25_index: "BM25 索引",
+    dense_index: "Dense 索引",
+    dense_model: "Dense 模型",
+    dense_index_progress: "Dense 编码",
+    initial_retrieval: "初始代码召回",
     budget_reminder: "收尾预算提醒",
     finalization_started: "生成最终报告",
     draft_validation: "报告格式校验",
@@ -136,11 +153,21 @@ export function statusLabel(value: string): string {
     model_error: "模型错误",
     tool_error: "工具错误",
     started: "开始",
+    loading: "加载中",
     ok: "成功",
     error: "错误",
     denied: "已拒绝",
     built: "已构建",
     cache_hit: "命中缓存",
+    snapshot_cache_hit: "命中缓存",
+    snapshot_cache_miss: "首次构建",
+    snapshot_rebuilt: "损坏后重建",
+    loaded: "已加载",
+    encoding: "编码中",
+    unavailable: "不可用",
+    bm25: "BM25 生效",
+    dense: "Dense 生效",
+    hybrid: "Hybrid 生效",
     received: "已接收",
     recorded: "已记录",
   } as Record<string, string>)[value] ?? value;

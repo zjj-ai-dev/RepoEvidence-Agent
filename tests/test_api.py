@@ -10,10 +10,16 @@ from fastapi.testclient import TestClient
 from repoevidence.api.app import create_app
 from repoevidence.api.artifacts import ArtifactStore
 from repoevidence.api.job_manager import JobManager
+from repoevidence.api.routes import _report_filename
 from repoevidence.api.schemas import CreateInvestigationRequest
 from repoevidence.bootstrap import RuntimePaths
 from repoevidence.config import Settings
-from repoevidence.domain.investigation import ExecutionMode, IssueDetails
+from repoevidence.domain.investigation import (
+    ExecutionMode,
+    InvestigationReport,
+    InvestigationStatus,
+    IssueDetails,
+)
 from repoevidence.services.ast_service import PythonAstService
 from repoevidence.services.investigation_service import InvestigationService
 from repoevidence.services.manifest_workspace import ManifestWorkspace
@@ -49,8 +55,11 @@ class ExistingSnapshotService:
     def __init__(self, workspace: ManifestWorkspace) -> None:
         self.workspace = workspace
 
-    def create_snapshot(self, spec: Any) -> Any:
+    def create_snapshot(
+        self, spec: Any, *, stop_requested: Any | None = None
+    ) -> Any:
         del spec
+        del stop_requested
         return self.workspace.snapshot
 
 
@@ -171,6 +180,14 @@ def test_api_runs_offline_pipeline_replays_sse_and_reads_manifest_source(
         report = client.get(f"/api/v1/investigations/{run_id}/report")
         assert report.status_code == 200
         assert len(report.json()["verified_evidence"]) == 1
+        markdown = client.get(f"/api/v1/investigations/{run_id}/report.md")
+        downloaded_json = client.get(f"/api/v1/investigations/{run_id}/report.json")
+        assert markdown.status_code == downloaded_json.status_code == 200
+        assert run_id in markdown.text
+        assert "## Issue 标题（原文）" in markdown.text
+        assert downloaded_json.json() == report.json()
+        assert f"{run_id}-report.md" in markdown.headers["content-disposition"]
+        assert f"{run_id}-report.json" in downloaded_json.headers["content-disposition"]
 
         events = client.get(f"/api/v1/investigations/{run_id}/events")
         assert events.status_code == 200
@@ -209,6 +226,31 @@ def test_api_runs_offline_pipeline_replays_sse_and_reads_manifest_source(
             params={"path": ".env", "start_line": 1, "end_line": 2},
         )
         assert forbidden.status_code == 403
+
+
+def test_report_download_names_keep_repository_issue_and_unique_run() -> None:
+    def make_report(repository: str, run_id: str) -> InvestigationReport:
+        return InvestigationReport(
+            run_id=run_id,
+            created_at="2026-12-13T00:00:00Z",
+            issue=IssueDetails(
+                title="Original issue title",
+                url=f"https://github.com/example/{repository}/issues/1357",
+            ),
+            repository_url=f"https://github.com/example/{repository}.git",
+            requested_revision="a" * 40,
+            status=InvestigationStatus.COMPLETED,
+            summary="调查结论",
+        )
+
+    first = make_report("marshmallow", "20261213T090957Z-48d4d03a84")
+    second = make_report("pydicom", "20261213T094532Z-21db34c46e")
+    assert _report_filename(first, "md") == (
+        "marshmallow-issue-1357-20261213T090957Z-48d4d03a84-report.md"
+    )
+    assert _report_filename(second, "json") == (
+        "pydicom-issue-1357-20261213T094532Z-21db34c46e-report.json"
+    )
 
 
 def test_api_rejects_non_github_repository(tmp_path: Path) -> None:

@@ -9,6 +9,7 @@ import { ManagementModal } from "./ManagementModal";
 import type { ManagementModalState, ModalValue } from "./ManagementModal";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 import { mergeTraceEvents } from "./events";
+import { downloadReport } from "./reportDownloads";
 import "./styles.css";
 
 const TERMINAL = new Set(["succeeded", "failed", "cancelled", "interrupted"]);
@@ -31,6 +32,7 @@ function readableError(error: unknown): string {
 const freshDraft = (): Draft => ({
   commit: "", issue: { kind: "url", url: "" }, max_steps: 12,
   format_retries: 1, max_model_requests: 16, rerank: false,
+  retrieval_mode: "bm25", initial_retrieval: false,
 });
 
 function InvestigationForm({ workspace, record, active, busy, seed, seedKey, legacyParameters, collapsed, onToggle, onStartNew, onRequestRerun, onSaveAsNew, onDraftChange }: {
@@ -57,6 +59,8 @@ function InvestigationForm({ workspace, record, active, busy, seed, seedKey, leg
   const [formatRetries, setFormatRetries] = useState(seed.format_retries);
   const [maxModelRequests, setMaxModelRequests] = useState(seed.max_model_requests);
   const [rerank, setRerank] = useState(seed.rerank);
+  const [retrievalMode, setRetrievalMode] = useState(seed.retrieval_mode ?? "bm25");
+  const [initialRetrieval, setInitialRetrieval] = useState(seed.initial_retrieval ?? false);
   useEffect(() => {
     setCommit(seed.commit); setIssueMode(seed.issue.kind);
     setIssueUrl(seed.issue.kind === "url" ? seed.issue.url : "");
@@ -64,12 +68,15 @@ function InvestigationForm({ workspace, record, active, busy, seed, seedKey, leg
     setIssueText(seed.issue.kind === "text" ? seed.issue.body : "");
     setMaxSteps(seed.max_steps); setFormatRetries(seed.format_retries);
     setMaxModelRequests(seed.max_model_requests); setRerank(seed.rerank);
+    setRetrievalMode(seed.retrieval_mode ?? "bm25");
+    setInitialRetrieval(seed.initial_retrieval ?? false);
   }, [seedKey]);
   const draft: Draft = useMemo(() => ({
     commit: commit.trim(),
     issue: issueMode === "url" ? { kind: "url", url: issueUrl.trim() } : { kind: "text", title: issueTitle.trim(), body: issueText.trim() },
-    max_steps: maxSteps, format_retries: formatRetries, max_model_requests: maxModelRequests, rerank,
-  }), [commit, issueMode, issueUrl, issueTitle, issueText, maxSteps, formatRetries, maxModelRequests, rerank]);
+    max_steps: maxSteps, format_retries: formatRetries, max_model_requests: maxModelRequests,
+    rerank, retrieval_mode: retrievalMode, initial_retrieval: initialRetrieval,
+  }), [commit, issueMode, issueUrl, issueTitle, issueText, maxSteps, formatRetries, maxModelRequests, rerank, retrievalMode, initialRetrieval]);
   useEffect(() => onDraftChange(draft), [draft, onDraftChange]);
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -85,7 +92,7 @@ function InvestigationForm({ workspace, record, active, busy, seed, seedKey, leg
         <label className="form-field"><span><Icon name="commit" size={16} />固定 Commit SHA</span><input required minLength={40} maxLength={40} pattern="[0-9a-fA-F]{40}" placeholder="输入修复前的 40 位 SHA" value={commit} onChange={(event) => setCommit(event.target.value)} /></label>
         <div className="segmented" role="group" aria-label="Issue 输入方式"><button type="button" className={issueMode === "url" ? "active" : ""} aria-pressed={issueMode === "url"} onClick={() => setIssueMode("url")}><Icon name="link" size={16} />Issue 链接</button><button type="button" className={issueMode === "text" ? "active" : ""} aria-pressed={issueMode === "text"} onClick={() => setIssueMode("text")}><Icon name="file" size={16} />粘贴描述</button></div>
         {issueMode === "url" ? <label className="form-field"><span><Icon name="link" size={16} />GitHub Issue 链接</span><input required type="url" placeholder="https://github.com/owner/repo/issues/123" value={issueUrl} onChange={(event) => setIssueUrl(event.target.value)} pattern="https://github\.com/.+/issues/[0-9]+/?" /></label> : <><label className="form-field"><span>Issue 标题</span><input required maxLength={500} value={issueTitle} onChange={(event) => setIssueTitle(event.target.value)} placeholder="简要描述问题" /></label><label className="form-field"><span>Issue 描述</span><textarea rows={6} value={issueText} onChange={(event) => setIssueText(event.target.value)} placeholder="粘贴原始 Issue 内容" /></label></>}
-        <details className="advanced"><summary><span><Icon name="layers" size={17} />高级参数与费用上限</span><Icon name="chevron" size={16} /></summary><div className="advanced-grid"><label>最大调查轮次<input type="number" min="2" max="30" value={maxSteps} onChange={(event) => setMaxSteps(Number(event.target.value))} /></label><label>格式纠正次数<input type="number" min="0" max="1" value={formatRetries} onChange={(event) => setFormatRetries(Number(event.target.value))} /></label><label>模型请求上限<input type="number" min="1" max="40" value={maxModelRequests} onChange={(event) => setMaxModelRequests(Number(event.target.value))} /></label><label className="checkbox"><input type="checkbox" checked={rerank} onChange={(event) => setRerank(event.target.checked)} />启用可选 Rerank</label></div>{legacyParameters && <p className="legacy-params-inline" role="note">旧调查没有保存全部高级参数；当前显示默认值，请在提交前核对。</p>}<p>{record ? "重新调查成功后更新此记录；失败时保留上次成功报告。" : "将在当前工作区下创建一条新的独立调查记录。"}</p></details>
+        <details className="advanced"><summary><span><Icon name="layers" size={17} />高级参数与费用上限</span><Icon name="chevron" size={16} /></summary><div className="advanced-grid"><label>最大调查轮次<input type="number" min="2" max="30" value={maxSteps} onChange={(event) => setMaxSteps(Number(event.target.value))} /></label><label>格式纠正次数<input type="number" min="0" max="1" value={formatRetries} onChange={(event) => setFormatRetries(Number(event.target.value))} /></label><label>模型请求上限<input type="number" min="1" max="40" value={maxModelRequests} onChange={(event) => setMaxModelRequests(Number(event.target.value))} /></label><label>检索模式<select value={retrievalMode} onChange={(event) => setRetrievalMode(event.target.value as "bm25" | "dense" | "hybrid")}><option value="bm25">BM25 关键词检索</option><option value="dense">Dense 语义检索</option><option value="hybrid">Hybrid 混合检索</option></select></label><label className="checkbox"><input type="checkbox" checked={initialRetrieval} onChange={(event) => setInitialRetrieval(event.target.checked)} />启用初始代码召回</label><label className="checkbox"><input type="checkbox" checked={rerank} onChange={(event) => setRerank(event.target.checked)} />启用可选 Rerank</label></div>{legacyParameters && <p className="legacy-params-inline" role="note">旧调查没有保存全部高级参数；当前显示默认值，请在提交前核对。</p>}<p>{record ? "重新调查成功后更新此记录；失败时保留上次成功报告。" : "将在当前工作区下创建一条新的独立调查记录。"}</p></details>
         <button className="primary" type="submit" disabled={busy || (record !== null && active)}><Icon name={record ? "history" : "play"} size={17} />{busy ? "正在提交…" : record ? active ? "调查运行中" : "重新调查" : "开始新调查"}</button>
         {record && <button className="secondary-action" type="button" disabled={busy} onClick={() => void onSaveAsNew(draft)}><Icon name="plus" size={16} />另存为新调查</button>}
       </form>}</div>
@@ -143,7 +150,7 @@ export default function App() {
     const executionId = item.latest_attempt_run_id;
     selectionRef.current = executionId;
     setWorkspaceId(workspace); setSelectedInvestigationId(recordId); setSelectedRunId(executionId);
-    setReportRunId(item.current_report_run_id ?? null); setRun(item); setReport(null); setReportRun(null);
+    setReportRunId(null); setRun(item); setReport(null); setReportRun(null);
     setEvents([]); setSource(null); setActiveEvidenceKey(null); setError(null); setLegacyParameters(false);
     preferredRecordRef.current = recordId;
     localStorage.setItem(PREF_RUN, recordId);
@@ -158,7 +165,7 @@ export default function App() {
       const reportId = item.current_report_run_id;
       if (reportId) {
         const [reportMeta, reportData] = await Promise.all([api.run(reportId), api.report(reportId)]);
-        if (epoch === selectionEpoch.current && selectionRef.current === executionId) {
+        if (epoch === selectionEpoch.current && selectionRef.current === executionId && reportMeta.run_id === reportId && reportData.run_id === reportId) {
           setReportRunId(reportId); setReportRun(reportMeta); setReport(reportData);
         }
       }
@@ -203,15 +210,15 @@ export default function App() {
 
   const syncSelectedRecord = useCallback(async (workspace: string, investigationId: string, executionId: string) => {
     const [row, items] = await Promise.all([api.workspaceInvestigation(workspace, investigationId), api.workspaceInvestigations(workspace)]);
-    if (selectionRef.current !== executionId) return;
+    if (selectionRef.current !== executionId || row.investigation_id !== investigationId || row.latest_attempt_run_id !== executionId) return;
     setInvestigations(items);
     setRun(row);
     const nextReportId = row.current_report_run_id;
-    if (nextReportId && nextReportId !== reportRunId) {
+    if (nextReportId && nextReportId !== report?.run_id) {
       const [meta, data] = await Promise.all([api.run(nextReportId), api.report(nextReportId)]);
-      if (selectionRef.current === executionId) { setReportRunId(nextReportId); setReportRun(meta); setReport(data); setSource(null); setActiveEvidenceKey(null); }
+      if (selectionRef.current === executionId && data.run_id === nextReportId && meta.run_id === nextReportId) { setReportRunId(nextReportId); setReportRun(meta); setReport(data); setSource(null); setActiveEvidenceKey(null); }
     }
-  }, [reportRunId]);
+  }, [report?.run_id]);
 
   useEffect(() => {
     if (!selectedRunId || !selectedInvestigationId || !workspaceId) return;
@@ -281,19 +288,22 @@ export default function App() {
     try { await api.cancel(item.latest_attempt_run_id); await refreshInvestigations(item.workspace_id); }
     catch (cause) { setError(readableError(cause)); }
   };
-  const download = (item: WorkspaceInvestigation, format: "md" | "json") => {
+  const download = async (item: WorkspaceInvestigation, format: "md" | "json") => {
     const reportId = item.current_report_run_id;
     if (!reportId) return;
-    const anchor = document.createElement("a"); anchor.href = format === "md" ? api.reportMarkdownUrl(reportId) : api.reportJsonUrl(reportId);
-    anchor.download = reportId + "-report." + format; anchor.click();
+    try {
+      const selected = report?.run_id === reportId ? report : await api.report(reportId);
+      if (selected.run_id !== reportId) throw new Error("报告 Run ID 与调查记录不一致。");
+      downloadReport(selected, format);
+    } catch (cause) { setError(readableError(cause)); }
   };
   const showEvidence = async (item: EvidenceValidation) => {
-    if (!reportRunId) return;
+    if (!report) return;
     const key = item.citation.path + ":" + item.citation.start_line + "-" + item.citation.end_line;
     if (activeEvidenceKey === key) { setActiveEvidenceKey(null); setSource(null); return; }
-    const runId = reportRunId; const epoch = selectionEpoch.current;
+    const runId = report.run_id; const epoch = selectionEpoch.current;
     setActiveEvidenceKey(key); setSource(null); setSourceLoading(true); setError(null);
-    try { const result = await api.source(runId, item.citation.path, Math.max(1, item.citation.start_line - 5), item.citation.end_line + 5); if (selectionEpoch.current === epoch && reportRunId === runId) setSource(result); }
+    try { const result = await api.source(runId, item.citation.path, Math.max(1, item.citation.start_line - 5), item.citation.end_line + 5); if (selectionEpoch.current === epoch && report?.run_id === runId) setSource(result); }
     catch (cause) { if (selectionEpoch.current === epoch) setError("无法读取证据源码：" + readableError(cause)); }
     finally { if (selectionEpoch.current === epoch) setSourceLoading(false); }
   };

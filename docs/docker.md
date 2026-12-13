@@ -1,7 +1,7 @@
 # RepoEvidence Docker Compose
 
 在 `E:\RepoEvidence` 使用 Docker Desktop。两个服务位于独立的 `repoevidence`
-Compose 项目和网络：`frontend` 发布 `127.0.0.1:8001:80`，`backend` 只在
+Compose 项目和网络：`frontend` 发布 `127.0.0.1:8002:80`，`backend` 只在
 内部暴露 8000。Nginx 对 `/api/` 保留路径代理并关闭缓冲，SSE 可持续读取。
 
 ## 配置
@@ -33,7 +33,7 @@ docker compose ps
 ```
 
 ```powershell
-Invoke-RestMethod http://localhost:8001/api/v1/health
+Invoke-RestMethod http://localhost:8002/api/v1/health
 ```
 
 不要将 `docker compose config` 的完整输出复制到日志，它会包含 env 文件值。

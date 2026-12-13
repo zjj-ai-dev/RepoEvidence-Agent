@@ -11,7 +11,15 @@ RUN apt-get update \
 
 COPY pyproject.toml README.md ./
 COPY src ./src
+COPY scripts/prepare_retrieval_models.py scripts/evaluate_retrieval.py ./scripts/
+COPY evaluation/cases.json ./evaluation/cases.json
+COPY evaluation/issues ./evaluation/issues
+ARG INSTALL_HYBRID=false
 RUN python -m pip install --no-cache-dir ".[web]" \
+    && if [ "$INSTALL_HYBRID" = "true" ]; then \
+         python -m pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu 'torch==2.7.1+cpu' \
+         && python -m pip install --no-cache-dir '.[hybrid]'; \
+       fi \
     && mkdir -p /data/snapshots /data/indexes /data/models /data/results /data/logs /data/db \
     && chown -R app:app /app /data
 

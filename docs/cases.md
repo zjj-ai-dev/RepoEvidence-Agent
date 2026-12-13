@@ -12,19 +12,22 @@ The cases cover sqlfluff, marshmallow, pvlib, pydicom, and pyvista.
 python scripts/evaluate_retrieval.py
 ```
 
-The script clones each fixed commit, builds the manifest, runs the single-keyword grep baseline,
-runs BM25 over AST-aware chunks, and writes per-case ranks plus aggregate Recall@5/MRR to
-`evaluation/results/retrieval-evaluation.json`. It checkpoints after every case.
+The script prepares each fixed commit and manifest, runs a single-keyword grep baseline
+and BM25 over AST-aware chunks, and writes file-level Hit@K, Recall@K, MRR, per-case
+ranks, and timings to `evaluation/results/retrieval-evaluation.json`. It checkpoints
+after every case. See `docs/retrieval-evaluation.md` for metric definitions and actual results.
 
 An optional reranker run is explicit:
 
 ```powershell
-python -m pip install -e ".[rerank]"
-python scripts/evaluate_retrieval.py --rerank --allow-rerank-download
+python -m pip install -e ".[hybrid]"
+python scripts/prepare_retrieval_models.py --reranker
+python scripts/evaluate_retrieval.py --include-dense --rerank
 ```
 
-Without a loadable Cross-Encoder, the artifact records the warning and `effective: false`; the
-fallback is not counted as a reranker result.
+Model preparation downloads pinned weights explicitly. Evaluation uses prepared local
+weights. Without a loadable model, the artifact records a warning and does not count
+the fallback as a Dense or Rerank result.
 
 ## Online agent case
 

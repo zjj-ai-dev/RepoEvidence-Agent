@@ -35,9 +35,17 @@ supplies its own code-aware tokens and does not reimplement the BM25 formula.
 - License: Apache License 2.0
 - Copyright notice in upstream license: Copyright 2019 Nils Reimers
 
-Sentence Transformers is an optional dependency used only when Cross-Encoder
-reranking is explicitly enabled. Model weights have their own licenses and are
-not distributed by this repository.
+Sentence Transformers is an optional dependency for local code embeddings and
+Cross-Encoder reranking. Model weights are downloaded explicitly and are not
+distributed by this repository.
+
+## Local retrieval models and NumPy
+
+- Qwen3-Embedding-0.6B: https://huggingface.co/Qwen/Qwen3-Embedding-0.6B (Apache-2.0)
+- ms-marco-MiniLM-L6-v2: https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2 (Apache-2.0)
+- NumPy: https://numpy.org/ (BSD-3-Clause)
+
+Model revision pins and local preparation are documented in `docs/retrieval-architecture.md`.
 
 ## Web runtime libraries
 

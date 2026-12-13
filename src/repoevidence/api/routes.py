@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
+from pathlib import PurePosixPath
 from typing import Annotated
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request, Response, status
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import StreamingResponse
 
 from repoevidence.api.artifacts import ArtifactNotFoundError, ArtifactStore
 from repoevidence.api.job_manager import JobCapacityError, JobManager, safe_error
@@ -25,6 +27,7 @@ from repoevidence.api.schemas import (
 from repoevidence.config import Settings
 from repoevidence.domain.investigation import InvestigationReport
 from repoevidence.services.manifest_workspace import WorkspaceAccessError
+from repoevidence.services.reporting import render_markdown
 from repoevidence.services.workspace_service import InvestigationNotFound
 
 router = APIRouter(prefix="/api/v1")
@@ -121,15 +124,39 @@ def get_report(run_id: str, request: Request) -> InvestigationReport:
         raise HTTPException(status_code=404, detail=str(error)) from error
 
 
-@router.get("/investigations/{run_id}/report.md", response_class=FileResponse)
-def get_markdown_report(run_id: str, request: Request) -> FileResponse:
+def _report_filename(report: InvestigationReport, extension: str) -> str:
+    repository = PurePosixPath(report.repository_url.path or "").name.removesuffix(".git")
+    repository = re.sub(r"[^a-z0-9-]+", "-", repository.lower()).strip("-") or "repository"
+    issue = re.search(r"/issues/(\d+)(?:/|$)", str(report.issue.url or ""))
+    label = f"issue-{issue.group(1)}" if issue else "investigation"
+    return f"{repository}-{label}-{report.run_id}-report.{extension}"
+
+
+@router.get("/investigations/{run_id}/report.md", response_class=Response)
+def get_markdown_report(run_id: str, request: Request) -> Response:
     _, artifacts, _ = _services(request)
     _ensure_visible(request, run_id)
     try:
-        path = artifacts.markdown_path(run_id)
+        report = artifacts.read_report(run_id)
     except ArtifactNotFoundError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
-    return FileResponse(path, media_type="text/markdown", filename=f"{run_id}-report.md")
+    return Response(
+        content=render_markdown(report),
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{_report_filename(report, "md")}"'},
+    )
+
+
+@router.get("/investigations/{run_id}/report.json", response_class=Response)
+def download_json_report(run_id: str, request: Request) -> Response:
+    report = get_report(run_id, request)
+    return Response(
+        content=report.model_dump_json(indent=2),
+        media_type="application/json; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{_report_filename(report, "json")}"'
+        },
+    )
 
 
 @router.get("/investigations/{run_id}/source", response_model=SourceResponse)

@@ -102,7 +102,7 @@ export function AgentTimeline({ run, events, report, onCancel }: {
           return <div className={`phase-row phase-row--${state}`} key={phase.name}>
             <span className="phase-marker"><Icon name={phase.finished ? "check" : state === "active" ? "clock" : "warning"} size={18} /></span>
             <span className="phase-icon"><Icon name={phaseIcons[phase.name] ?? "list"} size={18} /></span>
-            <div className="phase-copy"><strong>{phaseLabel(phase.name)}</strong>{phase.indexEvent?.message && <small>{phase.indexEvent.message}</small>}</div>
+            <div className="phase-copy"><strong>{phaseLabel(phase.name)}</strong>{phase.indexEvent?.message && <small>{phase.indexEvent.message}</small>}{phase.details?.map((detail) => <small key={detail.sequence}>{eventLabel(detail)}：{statusLabel(detail.result_status ?? "")}{detail.message ? ` · ${detail.message}` : ""}{detail.duration_ms != null ? ` · ${formatDuration(detail.duration_ms)}` : ""}</small>)}</div>
             <span className="phase-time">{phase.finished ? elapsedBetween(phase.started?.timestamp, phase.finished.timestamp) : state === "active" ? "执行中" : state === "cancelled" ? "已取消" : "未完成"}</span>
           </div>;
         })}</div>}

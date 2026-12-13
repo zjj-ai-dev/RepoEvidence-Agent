@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { EvidenceValidation, InvestigationReport, InvestigationRun, SourceResponse } from "./api/client";
 import { api } from "./api/client";
+import { reportFilename } from "./reportDownloads";
 import { Icon } from "./Icon";
 import { failureMessage, repoName, shortCommit, formatDuration } from "./format";
 import { StatusBadge } from "./StatusBadge";
@@ -37,6 +38,33 @@ function SourceCodeViewer({ source, evidence }: { source: SourceResponse; eviden
 
 function TextList({ items, empty }: { items: string[]; empty: string }) {
   return items.length ? <ul className="report-list">{items.map((item, index) => <li key={`${index}-${item.slice(0, 16)}`}>{item}</li>)}</ul> : <p className="muted-note">{empty}</p>;
+}
+
+function RetrievalDetails({ report }: { report: InvestigationReport }) {
+  const info = report.retrieval_info;
+  const value = (item: unknown) => item == null ? "未记录" : typeof item === "boolean" ? (item ? "是" : "否") : String(item);
+  const mode = (item: string | null | undefined) => item === "bm25" ? "BM25 关键词" : item === "dense" ? "Dense 语义" : item === "hybrid" ? "Hybrid 混合" : value(item);
+  const cache = (item: string | null | undefined) => item === "snapshot_cache_hit" ? "命中" : item === "snapshot_cache_miss" ? "未命中，新建" : item === "snapshot_rebuilt" ? "损坏后重建" : value(item);
+  const index = (item: string | null | undefined) => item === "loaded" ? "已加载" : item === "built" ? "已构建" : item === "unavailable" ? "不可用" : item === "not_requested" ? "未请求" : value(item);
+  return <section className="report-section retrieval-section">
+    <details>
+      <summary><Icon name="layers" size={17} />检索运行信息</summary>
+      {info ? <dl className="retrieval-grid">
+        <div><dt>检索模式</dt><dd>{mode(info.requested_mode)} → {mode(info.effective_mode)} · {value(info.retrieval_execution_status)} ({value(info.retrieval_success_count)}/{value(info.retrieval_query_count)} 次成功/尝试)</dd></div>
+        <div><dt>初始召回</dt><dd>{value(info.initial_retrieval_status)} · {value(info.initial_retrieval_candidate_count)} 个候选 · {value(info.initial_retrieval_elapsed_ms)} ms</dd></div>
+        <div><dt>Snapshot 缓存</dt><dd>{cache(info.snapshot_cache_status)}</dd></div>
+        <div><dt>代码块缓存</dt><dd>{value(info.chunk_cache_hit)}</dd></div>
+        <div><dt>BM25 索引</dt><dd>{index(info.bm25_index_status)}</dd></div>
+        <div><dt>Dense 索引</dt><dd>{index(info.dense_index_status)}</dd></div>
+        <div><dt>Embedding 模型</dt><dd>{value(info.embedding_model_status)} · {value(info.embedding_model_load_ms)} ms</dd></div>
+        <div><dt>Dense 截断</dt><dd>代码块 {value(info.dense_truncated_chunk_count)} · 查询 {value(info.dense_query_truncated_count)}</dd></div>
+        <div><dt>Rerank</dt><dd>请求 {value(info.rerank_requested)} · 应用 {value(info.rerank_applied)} · {value(info.rerank_elapsed_ms)} ms</dd></div>
+        <div><dt>Embedding 版本</dt><dd title={info.embedding_revision ?? undefined}>{value(info.embedding_model_id)} · {value(info.embedding_revision)}</dd></div>
+        <div><dt>Reranker 版本</dt><dd title={info.reranker_revision ?? undefined}>{value(info.reranker_model_id)} · {value(info.reranker_revision)}</dd></div>
+        {!!info.warnings?.length && <div className="retrieval-warning"><dt>降级或告警</dt><dd><TextList items={info.warnings} empty="无" /></dd></div>}
+      </dl> : <p className="muted-note">旧报告未记录检索模式、索引或缓存状态。</p>}
+    </details>
+  </section>;
 }
 
 function citationsForFile(
@@ -78,7 +106,7 @@ export function ReportPanel({ run, attempt, report, isPreviousReport, source, ac
       : "选择历史任务或开始调查，查看源码证据与报告。";
   useEffect(() => { setSummaryExpanded(false); }, [run?.run_id]);
   return <aside className="panel panel--report">
-    <div className="panel-heading"><div><span className="eyebrow">03 / 证据报告</span><h2><Icon name="file" size={22} />调查结果</h2></div>{run?.report_available && <div className="report-actions"><a className="outline-button" href={api.reportMarkdownUrl(run.run_id)}><Icon name="download" size={15} />下载 MD</a><a className="outline-button" href={api.reportJsonUrl(run.run_id)} download><Icon name="download" size={15} />下载 JSON</a></div>}</div>
+    <div className="panel-heading"><div><span className="eyebrow">03 / 证据报告</span><h2><Icon name="file" size={22} />调查结果</h2></div>{report && <div className="report-actions"><a className="outline-button" href={api.reportMarkdownUrl(report.run_id)} download={reportFilename(report, "md")}><Icon name="download" size={15} />下载 MD</a><a className="outline-button" href={api.reportJsonDownloadUrl(report.run_id)} download={reportFilename(report, "json")}><Icon name="download" size={15} />下载 JSON</a></div>}</div>
     {report ? <div className="report-scroll">
       {isPreviousReport && attempt && <div className={`previous-report-notice ${["failed", "cancelled", "interrupted"].includes(attempt.state) ? "is-failure" : ""}`} role="status"><Icon name={attempt.state === "succeeded" ? "clock" : "warning"} size={17} /><span>{attempt.state === "succeeded" ? "本次尝试已结束；当前报告来自此前成功的调查。" : attempt.state === "failed" ? `本次重新调查失败，以下保留上一次成功报告。${attempt.error ? ` 原因：${attempt.error}` : ""}` : attempt.state === "cancelled" ? "本次重新调查已取消，以下保留上一次成功报告。" : attempt.state === "interrupted" ? "本次重新调查中断，以下保留上一次成功报告。" : "正在执行新的调查尝试；下方仍是上一次成功报告。"}</span></div>}
       <div className={`report-status report-status--${report.status}`}><Icon name={report.status === "completed" ? "check" : "warning"} size={24} /><div><strong>{report.status === "completed" ? "调查报告已生成" : `调查结束：${report.status === "insufficient_evidence" ? "证据不足" : report.status === "step_limit" ? "达到调查限制" : report.status === "model_error" ? "模型调用失败" : report.status === "cancelled" ? "调查已取消" : "执行失败"}`}</strong><span>源码引用以独立校验结果为准，根因假设仍需验证。</span></div></div>
@@ -97,6 +125,7 @@ export function ReportPanel({ run, attempt, report, isPreviousReport, source, ac
         }
         return <div className="file-row" key={`${file.path}-${index}`}>{content}</div>;
       })}</div> : <p className="muted-note">报告没有列出相关文件。</p>}</section>
+      <RetrievalDetails report={report} />
       <section className="report-section evidence-section"><h4><Icon name="shield" size={18} />已验证的证据 <span className="count count--green">{verified.length}</span></h4>{verified.length ? verified.map((item, index) => {
         const key = `${item.citation.path}:${item.citation.start_line}-${item.citation.end_line}`;
         const selected = activeEvidenceKey === key;
@@ -113,7 +142,7 @@ export function ReportPanel({ run, attempt, report, isPreviousReport, source, ac
       <section className="report-section"><h4><Icon name="search" size={18} />待补充信息</h4><TextList items={report.missing_information ?? []} empty="没有列出待补充信息。" /></section>
       <section className="report-section"><h4><Icon name="list" size={18} />建议验证步骤</h4><TextList items={report.suggested_verification_steps ?? []} empty="报告未列出验证步骤。" /></section>
       {report.metrics && <div className="report-metrics"><span>{report.metrics.model_calls} 次模型请求</span><span>{report.metrics.tool_calls} 次工具调用</span><span>{verified.length} 条有效引用</span></div>}
-      {run && <button className="text-action local-link" type="button" onClick={async () => { try { await navigator.clipboard.writeText(`${location.origin}/?run=${encodeURIComponent(run.run_id)}`); setLinkCopied(true); window.setTimeout(() => setLinkCopied(false), 1800); } catch { setLinkCopied(false); } }}><Icon name="link" size={15} />{linkCopied ? "已复制本地任务链接" : "复制本地任务链接"}</button>}
+      {run && <button className="text-action local-link" type="button" onClick={async () => { try { await navigator.clipboard.writeText(`${location.origin}/?run=${encodeURIComponent(report.run_id)}`); setLinkCopied(true); window.setTimeout(() => setLinkCopied(false), 1800); } catch { setLinkCopied(false); } }}><Icon name="link" size={15} />{linkCopied ? "已复制本地任务链接" : "复制本地任务链接"}</button>}
     </div> : <div className={`panel-empty ${reportMissingTerminal ? "panel-empty--failure" : ""}`}><Icon name={attempt?.state === "failed" || attempt?.state === "interrupted" ? "warning" : "file"} size={30} /><h3>{missingReportTitle}</h3><p>{missingReportText}</p></div>}
   </aside>;
 }

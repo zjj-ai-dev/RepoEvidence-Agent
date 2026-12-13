@@ -217,11 +217,45 @@ docker compose up -d
 docker compose ps
 ```
 
-打开 `http://localhost:8001`。Compose 只将前端 Nginx 发布到宿主机
-`127.0.0.1:8001`；后端的 8000 仅在项目独立网络内部使用，不占用宿主机 8000。
+打开 `http://localhost:8002`。Compose 只将前端 Nginx 发布到宿主机
+`127.0.0.1:8002`；后端的 8000 仅在项目独立网络内部使用，不占用宿主机 8000。
 Nginx 同源转发 `/api/`，并关闭 SSE 缓冲。Snapshots、索引、模型缓存、结果与
 应用日志分别持久化在本项目专用 Docker volumes。容器重建后，同一个结果记录
 仍指向 `/data/snapshots` 中固定提交的源码。
 
 仅供本机使用，容器并非运行陌生仓库代码的完整安全沙箱。详细部署和验收见
 [`docs/docker.md`](docs/docker.md)。
+
+## Code retrieval in v1.2
+
+The default remains BM25 with no automatic model download. A fixed commit maps to a
+validated shared Snapshot. The AST Chunk cache and complete bm25s scoring index are
+stored separately. Optional local Qwen3 Embedding builds a NumPy float32 index; Hybrid
+combines BM25 and exact cosine rankings with RRF. MiniLM Cross-Encoder reranking is opt-in.
+If Dense inference fails, the run records a warning and uses BM25.
+
+The Web advanced panel and CLI support `bm25`, `dense`, `hybrid`, independent Initial
+Retrieval, and the Rerank switch. Initial Retrieval places bounded code leads into the
+Agent task; they are not verified citations. The Agent can still call `retrieve_code`
+and the other five read-only tools. Evidence Validator checks final citations against
+the fixed source.
+
+Prepare the pinned local models explicitly:
+
+```powershell
+docker compose run --rm --no-deps backend python scripts/prepare_retrieval_models.py --cache-root /data/models --reranker
+```
+
+The Compose backend image includes CPU-only PyTorch when
+`REPOEVIDENCE_INSTALL_HYBRID=true` (the current Compose build default). Set it to
+`false` before building for a smaller BM25-only image. Local Python users can install
+`pip install -e ".[web,hybrid]"` and run
+`python scripts/prepare_retrieval_models.py`. Ordinary investigations use prepared
+local weights and do not download them implicitly. Weights and indexes persist in
+`/data/models` and `/data/indexes`; soft deletion does not reclaim these files.
+
+Run the fixed pre-fix retrieval comparison with
+`python scripts/evaluate_retrieval.py --include-dense --rerank` after preparing models.
+The five supplied cases are a small regression set. See
+[`docs/retrieval-architecture.md`](docs/retrieval-architecture.md) and
+[`docs/learning-guide.md`](docs/learning-guide.md) for the actual call chain.

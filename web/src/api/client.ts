@@ -92,5 +92,6 @@ export const api = {
   eventsUrl: (runId: string, after = 0) =>
     `${API}/investigations/${runId}/events?after=${after}`,
   reportJsonUrl: (runId: string) => `${API}/investigations/${runId}/report`,
+  reportJsonDownloadUrl: (runId: string) => `${API}/investigations/${runId}/report.json`,
   reportMarkdownUrl: (runId: string) => `${API}/investigations/${runId}/report.md`,
 };

@@ -317,6 +317,38 @@
         }
       }
     },
+    "/api/v1/investigations/{run_id}/report.json": {
+      "get": {
+        "summary": "Download Json Report",
+        "operationId": "download_json_report_api_v1_investigations__run_id__report_json_get",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/investigations/{run_id}/source": {
       "get": {
         "summary": "Get Source",
@@ -1035,6 +1067,21 @@
             "type": "boolean",
             "title": "Rerank",
             "default": false
+          },
+          "retrieval_mode": {
+            "type": "string",
+            "enum": [
+              "bm25",
+              "dense",
+              "hybrid"
+            ],
+            "title": "Retrieval Mode",
+            "default": "bm25"
+          },
+          "initial_retrieval": {
+            "type": "boolean",
+            "title": "Initial Retrieval",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -1454,6 +1501,16 @@
           "metrics": {
             "$ref": "#/components/schemas/RunMetrics"
           },
+          "retrieval_info": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RetrievalRunInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "error": {
             "anyOf": [
               {
@@ -1787,6 +1844,294 @@
           "name"
         ],
         "title": "RenameRequest"
+      },
+      "RetrievalRunInfo": {
+        "properties": {
+          "requested_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested Mode"
+          },
+          "effective_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Mode"
+          },
+          "retrieval_execution_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retrieval Execution Status"
+          },
+          "retrieval_query_count": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retrieval Query Count"
+          },
+          "retrieval_success_count": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retrieval Success Count"
+          },
+          "initial_retrieval_requested": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initial Retrieval Requested"
+          },
+          "initial_retrieval_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initial Retrieval Status"
+          },
+          "initial_retrieval_candidate_count": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initial Retrieval Candidate Count"
+          },
+          "initial_retrieval_elapsed_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initial Retrieval Elapsed Ms"
+          },
+          "snapshot_cache_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot Cache Status"
+          },
+          "chunk_cache_hit": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunk Cache Hit"
+          },
+          "bm25_index_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bm25 Index Status"
+          },
+          "dense_index_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dense Index Status"
+          },
+          "embedding_model_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embedding Model Status"
+          },
+          "embedding_model_load_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embedding Model Load Ms"
+          },
+          "dense_truncated_chunk_count": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dense Truncated Chunk Count"
+          },
+          "dense_query_truncated_count": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dense Query Truncated Count"
+          },
+          "rerank_requested": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rerank Requested"
+          },
+          "rerank_applied": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rerank Applied"
+          },
+          "rerank_elapsed_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rerank Elapsed Ms"
+          },
+          "embedding_model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embedding Model Id"
+          },
+          "embedding_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embedding Revision"
+          },
+          "reranker_model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reranker Model Id"
+          },
+          "reranker_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reranker Revision"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 10,
+            "title": "Warnings"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RetrievalRunInfo",
+        "description": "Observed retrieval configuration and cache/model outcomes for one Run."
       },
       "RunMetrics": {
         "properties": {
@@ -2262,6 +2607,21 @@
           "rerank": {
             "type": "boolean",
             "title": "Rerank",
+            "default": false
+          },
+          "retrieval_mode": {
+            "type": "string",
+            "enum": [
+              "bm25",
+              "dense",
+              "hybrid"
+            ],
+            "title": "Retrieval Mode",
+            "default": "bm25"
+          },
+          "initial_retrieval": {
+            "type": "boolean",
+            "title": "Initial Retrieval",
             "default": false
           }
         },

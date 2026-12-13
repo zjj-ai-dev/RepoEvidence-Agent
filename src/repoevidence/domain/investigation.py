@@ -134,6 +134,36 @@ class RunMetrics(StrictModel):
     token_usage: TokenUsage | None = None
 
 
+class RetrievalRunInfo(StrictModel):
+    """Observed retrieval configuration and cache/model outcomes for one Run."""
+
+    requested_mode: str | None = None
+    effective_mode: str | None = None
+    retrieval_execution_status: str | None = None
+    retrieval_query_count: int | None = Field(default=None, ge=0)
+    retrieval_success_count: int | None = Field(default=None, ge=0)
+    initial_retrieval_requested: bool | None = None
+    initial_retrieval_status: str | None = None
+    initial_retrieval_candidate_count: int | None = Field(default=None, ge=0)
+    initial_retrieval_elapsed_ms: int | None = Field(default=None, ge=0)
+    snapshot_cache_status: str | None = None
+    chunk_cache_hit: bool | None = None
+    bm25_index_status: str | None = None
+    dense_index_status: str | None = None
+    embedding_model_status: str | None = None
+    embedding_model_load_ms: int | None = Field(default=None, ge=0)
+    dense_truncated_chunk_count: int | None = Field(default=None, ge=0)
+    dense_query_truncated_count: int | None = Field(default=None, ge=0)
+    rerank_requested: bool | None = None
+    rerank_applied: bool | None = None
+    rerank_elapsed_ms: int | None = Field(default=None, ge=0)
+    embedding_model_id: str | None = None
+    embedding_revision: str | None = None
+    reranker_model_id: str | None = None
+    reranker_revision: str | None = None
+    warnings: list[str] = Field(default_factory=list, max_length=10)
+
+
 class InvestigationReport(StrictModel):
     run_id: str
     created_at: datetime
@@ -154,5 +184,6 @@ class InvestigationReport(StrictModel):
     missing_information: list[str] = Field(default_factory=list)
     suggested_verification_steps: list[str] = Field(default_factory=list)
     metrics: RunMetrics = Field(default_factory=RunMetrics)
+    retrieval_info: RetrievalRunInfo | None = None
     error: str | None = None
 
