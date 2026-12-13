@@ -12,38 +12,10 @@ RepoEvidence 是面向 GitHub Issue 的可追溯源码调查 Agent。输入公�
 
 **可复用的调查工作区。** Git Snapshot 固定完整 Commit，Manifest 限定可读取文件。相同仓库与 Commit 可复用经校验的 Snapshot、Chunk、完整 BM25 索引和匹配配置的 Dense 索引。FastAPI、单进程 JobManager 与 SSE 提供后台调查和可重放事件；React 工作台管理 SQLite 工作区及调查记录。每次 Agent Run 拥有独立参数、Trace 和报告；重新调查失败时保留上一次成功报告。报告支持 Markdown、JSON 下载。
 
+
 ## 架构
 
-```mermaid
-flowchart LR
-    UI[React 工作台] --> API[FastAPI / JobManager]
-    CLI[CLI] --> SERVICE[InvestigationService]
-    API --> SERVICE
-    SERVICE --> SNAP[固定 Commit 的 Git Snapshot]
-    SNAP --> MAN[Manifest 授权文件]
-    MAN --> CHUNK[Python AST / 有界文本切分]
-    CHUNK --> BM[BM25 索引]
-    CHUNK --> DE[可选本地 Embedding / NumPy 索引]
-    BM --> RET[检索入口]
-    DE --> RET
-    RET -->|BM25 或 Dense| RERANK[可选 Cross-Encoder]
-    RET -->|Hybrid| RRF[RRF 双路排名融合]
-    RRF --> RERANK
-    RERANK --> INIT[可选 Initial Retrieval]
-    INIT --> LOOP[原生 Agent Loop]
-    SERVICE -->|关闭初始召回| LOOP
-    LOOP --> LLM[LLM 决策]
-    LLM --> FC[Function Calling]
-    FC --> TOOLS[只读 Tool Registry]
-    TOOLS --> RESULT[Tool Result 回填]
-    RESULT --> LLM
-    TOOLS -. retrieve_code .-> RET
-    LOOP --> VAL[Evidence Validator]
-    VAL --> REPORT[JSON / Markdown 报告与源码证据]
-    SERVICE --> SSE[SSE / Trace]
-    SSE --> UI
-    REPORT --> UI
-```
+![RepoEvidence 系统架构](docs/images/architecture.png)
 
 BM25、Dense、Hybrid 是可选检索模式；只有 Hybrid 经过 RRF。Initial Retrieval 和 Rerank 分别开关，不替代 Agent 的自主工具调用。SQLite 只保存工作区、调查记录及 Run 关联等业务元数据；Snapshot、Manifest、索引、模型权重、Trace 和报告保存在文件系统及 Compose 专用卷中。已验证引用证明其源码位置和文本匹配，不等于根因分析已经得到证明。
 
