@@ -1,6 +1,6 @@
 # RepoEvidence Docker Compose
 
-在 `E:\RepoEvidence` 使用 Docker Desktop。两个服务位于独立的 `repoevidence`
+在项目根目录使用 Docker Desktop。两个服务位于独立的 `repoevidence`
 Compose 项目和网络：`frontend` 发布 `127.0.0.1:8002:80`，`backend` 只在
 内部暴露 8000。Nginx 对 `/api/` 保留路径代理并关闭缓冲，SSE 可持续读取。
 
@@ -42,19 +42,17 @@ Invoke-RestMethod http://localhost:8002/api/v1/health
 本地敏感运行资料处理。
 
 持久化 volumes：`repoevidence_snapshots`、`repoevidence_indexes`、
-`repoevidence_models`、`repoevidence_results`、`repoevidence_logs`。
+`repoevidence_models`、`repoevidence_results`、`repoevidence_logs`、
+`repoevidence_database`。
 不要使用 `docker compose down -v`，否则会删除调查历史和引用源码。
 
-## 本机验收记录（2026-12-11）
+## 本机验收记录（2026-12-13）
 
-`docker compose config --quiet` 和双镜像 `docker compose build` 通过。空白
-`env.docker` 下执行 `docker compose up -d` 时，后端按预期拒绝启动，并明确列出
-`REPOEVIDENCE_API_KEY`、`REPOEVIDENCE_BASE_URL`、`REPOEVIDENCE_MODEL` 三项缺失配置；
-本项目后端已停止，避免反复重启。
+`repoevidence-backend-1` 与 `repoevidence-frontend-1` 均为 healthy，首页和
+`/api/v1/health` 在 `localhost:8002` 返回 200。两个不同仓库的真实 Run 已完成，
+报告、Trace 与历史记录仍可访问。具体调查数字见 README 的“真实 Agent 调查”。
 
-宿主机 `127.0.0.1:8001` 当前被另一项目的 `auth-service-kong-1` 占用。未得到该项目
-使用者确认前，不停止其容器。离线验证使用临时 18001 端口和测试占位模型配置：生产
-页面与 SPA 路径均返回 200，Nginx 同源 `/api/v1/health` 返回 `ok`，历史接口可达。
-五个专用卷的标记在两个独立后端容器间保持可读，随后已移除；两个镜像中未发现
-`.env` 或 `env.docker` 文件。临时测试容器均已停止。此记录不是 8001 正式部署或
-Docker 内真实模型调查成功的证明。
+完整 Dockerfile 曾成功构建并运行。后续报告导出修复的两次完整重建在依赖下载阶段
+中断；当前本机后端镜像基于此前完整镜像添加报告路由变更，未执行一次新的从零构建
+验收。新的机器运行 `docker compose up -d --build` 仍依赖 Python/PyTorch 软件源
+可用；该本地增量镜像不是从零构建可重复性的证明。

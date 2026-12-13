@@ -47,6 +47,16 @@ distributed by this repository.
 
 Model revision pins and local preparation are documented in `docs/retrieval-architecture.md`.
 
+## Evaluation data
+
+- Source: https://huggingface.co/datasets/princeton-nlp/SWE-bench_Lite
+
+The five stored pre-fix development cases are a small subset. The dataset page did not
+state a dataset-wide license when checked; underlying repositories have their own
+licenses. The project does not distribute the downloaded repositories, model weights,
+or upstream gold patches. See `docs/retrieval-evaluation.md` for label and revision
+limitations.
+
 ## Web runtime libraries
 
 The local Web application uses python-dotenv (BSD-3-Clause), FastAPI (MIT),
